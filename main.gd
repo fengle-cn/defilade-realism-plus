@@ -1,11 +1,13 @@
 extends Node
-## 拟真强化 · Realism+  v1.7.9
+## 拟真强化 · Realism+  v1.9.1
+## 加载器适配：所有宿主调用集中在 Host 适配层（DefiladeSE 直通；换别的加载器走回退实现）
 ## DefiladeSE 模组：规则对 AI 与玩家同等生效。
 ## 难度档位：原版 / 平衡 / 硬核 / 自定义（逐单位改数值，改完即时生效）
 ## F8 打开面板，F6 循环切换难度。
 
 const TICK_DT := 0.05
 const CUSTOM := "自定义"
+const HOTKEY_FILE := "user://realism_plus_hotkeys.json"
 
 const PRESETS := {
 	"原版": [false, false, true, true, 1.0, false, false],
@@ -59,6 +61,7 @@ const INF_NAMES := {
 }
 
 const CUSTOM_FILE := "user://realism_plus_custom.json"
+const NAMES_FILE := "user://realism_plus_names.json"
 const VEH_STEP := 0.05
 const VEH_MIN := 0.05
 const VEH_MAX := 3.0
@@ -67,7 +70,176 @@ const INF_MIN := 0.50
 const INF_MAX := 2.00
 const CUSTOM_MAX_PRESETS := 12
 
+# ---------------- 宿主适配层 ----------------
+# 所有对加载器的调用都经过 Host：有 DefiladeSE 时原样转发；
+# 换到别的加载器（如统一框架 avrt）时走下面的回退实现，本文件其余代码不用改。
+class Host extends RefCounted:
+	var inner = null
+	var _settings: Dictionary = {}
+	var _specs: Dictionary = {}
+	var _subs: Dictionary = {}
+	var _nodes_cache: Dictionary = {}
+	var _nodes_t: Dictionary = {}
+	var _fallback_in_match := false
+
+	func attach(p_inner) -> void:
+		inner = p_inner
+		if inner != null:
+			# 把 SE 里已有的设置镜像到本地，回退实现也能读到
+			for k in ["difficulty", "lethal_blast", "lethal_small", "trench_damage", "trench_aim",
+					"armor_scale", "kind_balance", "modules", "mod_mbt", "mod_ifv",
+					"mod_notify", "at_boost", "unstick", "hp_display"]:
+				if inner.has_method("get_setting"):
+					_settings[k] = inner.get_setting(k, _settings.get(k, null))
+
+	func _has(m: String) -> bool:
+		return inner != null and inner.has_method(m)
+
+	# --- 日志 ---
+	func log_info(msg: String) -> void:
+		if _has("log_info"):
+			inner.log_info(msg)
+		else:
+			print("[realism] ", msg)
+
+	# --- 设置 ---
+	func get_setting(key: String, def_value):
+		if _has("get_setting"):
+			return inner.get_setting(key, def_value)
+		if _settings.has(key) and _settings[key] != null:
+			return _settings[key]
+		return def_value
+
+	func set_setting(key: String, value) -> void:
+		if _has("set_setting"):
+			inner.set_setting(key, value)
+			return
+		_settings[key] = value
+		var spec = _specs.get(key, null)
+		if spec is Dictionary and spec.has("callback"):
+			var cb = spec["callback"]
+			if cb is Callable and cb.is_valid():
+				cb.call(value)
+		_emit("setting_changed", {"key": key, "value": value})
+
+	func register_setting(key: String, spec: Dictionary) -> void:
+		_specs[key] = spec
+		if not _settings.has(key):
+			_settings[key] = spec.get("default", null)
+		if _has("register_setting"):
+			inner.register_setting(key, spec)
+
+	# --- 事件 ---
+	func on(event: String, cb: Callable) -> void:
+		if _has("on"):
+			inner.on(event, cb)
+			return
+		if not _subs.has(event):
+			_subs[event] = []
+		(_subs[event] as Array).append(cb)
+
+	func _emit(event: String, arg) -> void:
+		for cb in (_subs.get(event, []) as Array):
+			if cb is Callable and cb.is_valid():
+				cb.call(arg)
+
+	# 回退模式下的 tick/match 驱动：调用方每帧调一次
+	func fallback_tick(dt: float) -> void:
+		if _has("on"):
+			return
+		var g = get_game()
+		var in_match: bool = g != null
+		if in_match and g.has_method("is_in_match"):
+			in_match = bool(g.is_in_match())
+		if not _fallback_in_match and in_match:
+			_fallback_in_match = true
+			_emit("match_started", g)
+		elif _fallback_in_match and not in_match:
+			_fallback_in_match = false
+			_emit("match_ended", g)
+		_emit("tick", dt)
+
+	# --- 场景 / 节点 ---
+	func get_tree():
+		if _has("get_tree"):
+			return inner.get_tree()
+		return Engine.get_main_loop() as SceneTree
+
+	func get_game():
+		if _has("get_game"):
+			return inner.get_game()
+		for n in find_nodes_by_script("game.gd"):
+			if n != null and is_instance_valid(n):
+				return n
+		return null
+
+	func find_nodes_by_script(script_name: String) -> Array:
+		if _has("find_nodes_by_script"):
+			return inner.find_nodes_by_script(script_name)
+		var now := float(Time.get_ticks_msec()) / 1000.0
+		var t := float(_nodes_t.get(script_name, -1e9))
+		if now - t < 0.25:
+			return (_nodes_cache.get(script_name, []) as Array).duplicate()
+		var out: Array = []
+		var tree = get_tree()
+		if tree != null and tree.root != null:
+			_walk(tree.root, script_name, out)
+		_nodes_cache[script_name] = out
+		_nodes_t[script_name] = now
+		return out.duplicate()
+
+	func _walk(n, script_name: String, out: Array) -> void:
+		var sc = n.get_script()
+		if sc != null and String(sc.resource_path).ends_with(script_name):
+			out.append(n)
+		for c in n.get_children():
+			_walk(c, script_name, out)
+
+	func get_vehicles() -> Array:
+		if _has("get_vehicles"):
+			return inner.get_vehicles()
+		return find_nodes_by_script("vehicle.gd")
+
+	func get_soldiers() -> Array:
+		if _has("get_soldiers"):
+			return inner.get_soldiers()
+		return find_nodes_by_script("soldier.gd")
+
+	func add_overlay(c: Control) -> void:
+		if _has("add_overlay"):
+			inner.add_overlay(c)
+			return
+		var tree = get_tree()
+		if tree == null:
+			return
+		var cl := CanvasLayer.new()
+		cl.layer = 200
+		tree.root.add_child(cl)
+		cl.add_child(c)
+
+	# --- 文件 ---
+	func load_json(path: String, def_value):
+		if _has("load_json"):
+			return inner.load_json(path, def_value)
+		if not FileAccess.file_exists(path):
+			return def_value
+		var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+		return d if d != null else def_value
+
+	func save_json(path: String, data) -> void:
+		if _has("save_json"):
+			inner.save_json(path, data)
+			return
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f == null:
+			return
+		f.store_string(JSON.stringify(data, "\t"))
+		f.close()
+
 var api = null
+var _hk_menu: int = KEY_F8
+var _hk_cycle: int = KEY_F6
+var _hk_capture: String = ""
 var _active := false
 var _difficulty := "平衡"
 var _acc := 0.0
@@ -83,6 +255,11 @@ var _custom_global := false
 var _custom_inf: Dictionary = {}
 var _presets: Dictionary = {}
 var _sol_f: Dictionary = {}
+var _names: Dictionary = {}          # 显示名覆盖：其他模组换皮/新增单位时填这里
+var _names_fac: Dictionary = {}      # 阵营级名字覆盖：{"red": {12: "99A"}}
+var _fac_veh: Dictionary = {}        # 阵营级载具系数：{"red": {12: 1.0}}
+var _fac_inf: Dictionary = {}        # 阵营级兵种系数：{"red": {6: 1.0}}
+var _edit_fac := ""                  # 数值页当前编辑的阵营："" = 全部
 
 # 子面板
 var _sub_menu: CanvasLayer = null
@@ -107,19 +284,24 @@ var _stats := {"blast": 0, "small": 0, "engine": 0, "lay": 0, "unstick": 0, "at"
 
 
 func _mod_init(p_api) -> void:
-	api = p_api
+	if not (api is Host):
+		api = Host.new()
+	api.attach(p_api)
 
 
 func _mod_ready(p_api) -> void:
-	api = p_api
+	if not (api is Host):
+		api = Host.new()
+	api.attach(p_api)
 	process_priority = 4000
 	_load_custom()
+	_load_names()
 	_register_settings()
 	api.on("tick", _on_tick)
 	api.on("match_started", _on_match_started)
 	api.on("match_ended", _on_match_ended)
-	api.register_hotkey("realism_cycle", KEY_F6, "拟真强化：切换难度", Callable(self, "_cycle_difficulty"))
-	api.register_hotkey("realism_menu", KEY_F8, "拟真强化：打开设置面板", Callable(self, "_toggle_menu"))
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_load_hotkeys()
 	_difficulty = String(api.get_setting("difficulty", "平衡"))
 	if _difficulty != CUSTOM and not PRESETS.has(_difficulty):
 		_difficulty = "平衡"
@@ -130,6 +312,63 @@ func _mod_ready(p_api) -> void:
 		_apply_custom_all()
 	api.log_info("[realism] ready, difficulty=" + _difficulty)
 
+
+func _load_hotkeys() -> void:
+	if not FileAccess.file_exists(HOTKEY_FILE):
+		return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(HOTKEY_FILE))
+	if not (data is Dictionary):
+		return
+	_hk_menu = int((data as Dictionary).get("menu", KEY_F8))
+	_hk_cycle = int((data as Dictionary).get("cycle", KEY_F6))
+
+
+func _save_hotkeys() -> void:
+	var f := FileAccess.open(HOTKEY_FILE, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify({"menu": _hk_menu, "cycle": _hk_cycle}))
+	f.close()
+
+
+func _hk_text(code: int) -> String:
+	if code == 0:
+		return "未设置"
+	return OS.get_keycode_string(code)
+
+
+func _input(event) -> void:
+	if not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	var kc: int = event.keycode
+	if _hk_capture != "":
+		if kc == KEY_ESCAPE:
+			_hk_capture = ""
+			_refresh_sub()
+			return
+		if kc == 0:
+			return
+		if _hk_capture == "menu":
+			_hk_menu = kc
+		else:
+			_hk_cycle = kc
+		_hk_capture = ""
+		_save_hotkeys()
+		_refresh_sub()
+		get_viewport().set_input_as_handled()
+		return
+	# 正在输入文字时不抢键（预设名称输入框）
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
+	# 若由外部加载器（统一框架 entry.gd）用 Alt+热键 驱动，这里让路，避免按一次开两次
+	if Input.is_key_pressed(KEY_ALT):
+		return
+	if kc == _hk_menu:
+		_toggle_menu()
+		get_viewport().set_input_as_handled()
+	elif kc == _hk_cycle:
+		_cycle_difficulty()
+		get_viewport().set_input_as_handled()
 
 func _sync_preset() -> void:
 	if _difficulty == CUSTOM or not PRESETS.has(_difficulty):
@@ -348,7 +587,35 @@ func _class_of(kind: int) -> String:
 	return ""
 
 
-func _armor_for(kind: int, global_scale: float) -> float:
+func _fac_of(o) -> String:
+	# 阵营：blue / red / rebels；拿不到就返回空串
+	if o == null:
+		return ""
+	var t := int(o.get("team"))
+	var idx := t
+	if t >= 0 and t < Game.factions.size():
+		idx = int(Game.factions[t])
+	var names := ["blue", "red", "rebels"]
+	return names[clampi(idx, 0, 2)]
+
+
+func _fac_label(f: String) -> String:
+	match f:
+		"blue":
+			return "蓝方（西方）"
+		"red":
+			return "红方（东方）"
+		"rebels":
+			return "叛军"
+	return "全部 AI / 双方"
+
+
+func _armor_for(kind: int, global_scale: float, fac: String = "") -> float:
+	if fac != "" and _fac_veh.has(fac) and (_fac_veh[fac] as Dictionary).has(kind):
+		var fc := float((_fac_veh[fac] as Dictionary)[kind])
+		if _difficulty == CUSTOM:
+			return fc * global_scale if _custom_global else fc
+		return fc * global_scale
 	if _difficulty == CUSTOM:
 		# 自定义档以用户填的逐单位系数为准；可选再乘全局倍率
 		var c := float(_custom_veh.get(kind, KIND_SCALE.get(kind, 1.0)))
@@ -378,6 +645,7 @@ func _apply_armor_scale_now() -> void:
 	if api == null:
 		return
 	var g := float(api.get_setting("armor_scale", 1.6))
+	var per_unit := _difficulty == CUSTOM or bool(api.get_setting("kind_balance", true))
 	for v in api.get_vehicles():
 		if v == null or not is_instance_valid(v):
 			continue
@@ -385,7 +653,7 @@ func _apply_armor_scale_now() -> void:
 		var st: Dictionary = _veh.get(id, {})
 		if st.is_empty():
 			continue
-		var want := _armor_for(int(v.get("kind")), g)
+		var want := _armor_for(int(v.get("kind")), g, _fac_of(v)) if per_unit else 1.0
 		var old := float(st.get("scale", 1.0))
 		if is_equal_approx(old, want):
 			continue
@@ -398,13 +666,14 @@ func _apply_armor_scale_now() -> void:
 func _apply_inf_now() -> void:
 	if api == null:
 		return
+	var per_unit := _difficulty == CUSTOM or bool(api.get_setting("kind_balance", true))
 	for s in api.get_soldiers():
 		if s == null or not is_instance_valid(s):
 			continue
 		if bool(s.get("dead")) or bool(s.get("downed")):
 			continue
 		var id: int = s.get_instance_id()
-		var f := _inf_factor(_soldier_class(s))
+		var f := _inf_factor(_soldier_class(s), _fac_of(s)) if per_unit else 1.0
 		var old := float(_sol_f.get(id, 1.0))
 		if is_equal_approx(old, f):
 			_sol_f[id] = f
@@ -414,6 +683,7 @@ func _apply_inf_now() -> void:
 			continue
 		s.set("hp", clampf(hp / maxf(old, 0.01) * f, 1.0, 300.0))
 		_sol_f[id] = f
+		_sol_hp[id] = float(s.get("hp"))
 
 
 func _apply_custom_all() -> void:
@@ -429,6 +699,20 @@ func _load_custom() -> void:
 	_presets.clear()
 	var data = api.load_json(CUSTOM_FILE, {})
 	if data is Dictionary:
+		var fvd: Dictionary = data.get("fac_veh", {})
+		for f in fvd.keys():
+			var inner: Dictionary = fvd[f]
+			var t: Dictionary = {}
+			for k in inner.keys():
+				t[int(str(k))] = clampf(float(inner[k]), VEH_MIN, VEH_MAX)
+			_fac_veh[str(f)] = t
+		var fid: Dictionary = data.get("fac_inf", {})
+		for f in fid.keys():
+			var inner2: Dictionary = fid[f]
+			var t2: Dictionary = {}
+			for k in inner2.keys():
+				t2[int(str(k))] = clampf(float(inner2[k]), INF_MIN, INF_MAX)
+			_fac_inf[str(f)] = t2
 		var vd: Dictionary = data.get("veh", {})
 		for k in vd.keys():
 			_custom_veh[int(str(k))] = clampf(float(vd[k]), VEH_MIN, VEH_MAX)
@@ -447,14 +731,92 @@ func _load_custom() -> void:
 			_custom_inf[k] = float(INF_SCALE[k])
 
 
+func _load_names() -> void:
+	_names.clear()
+	_names_fac.clear()
+	var data = api.load_json(NAMES_FILE, {})
+	if data is Dictionary:
+		var vd: Dictionary = data.get("vehicles", {})
+		for k in vd.keys():
+			_names[int(str(k))] = str(vd[k])
+		var fd: Dictionary = data.get("by_faction", {})
+		for f in fd.keys():
+			var inner: Dictionary = fd[f]
+			var t: Dictionary = {}
+			var vv: Dictionary = inner.get("vehicles", {})
+			for k in vv.keys():
+				t[int(str(k))] = str(vv[k])
+			_names_fac[str(f)] = t
+
+
+# ---------------- 动态单位表（适配其他模组换皮 / 新增单位） ----------------
+
+func _veh_kinds() -> Array:
+	var out: Array = []
+	var dict = Vehicle.Kind
+	if dict is Dictionary:
+		for nm in dict.keys():
+			out.append(int(dict[nm]))
+	else:
+		for k in KIND_SCALE.keys():
+			out.append(int(k))
+	out.sort()
+	return out
+
+
+func _inf_kinds() -> Array:
+	var out: Array = []
+	var dict = SoldierClass.Kind
+	if dict is Dictionary:
+		for nm in dict.keys():
+			out.append(int(dict[nm]))
+	else:
+		for k in INF_SCALE.keys():
+			out.append(int(k))
+	out.sort()
+	return out
+
+
+func _veh_name(k: int, fac: String = "") -> String:
+	if fac != "" and _names_fac.has(fac) and (_names_fac[fac] as Dictionary).has(k):
+		return String((_names_fac[fac] as Dictionary)[k])
+	if _names.has(k):
+		return String(_names[k])
+	var base: Array = Vehicle.KIND_NAME
+	if k >= 0 and k < base.size():
+		var raw := String(base[k])
+		if raw != "":
+			var t := tr(raw)
+			return raw if (t == "" or t == raw) else t
+	return String(VEH_NAMES.get(k, "载具%d" % k))
+
+
+func _inf_name(k: int, fac: String = "") -> String:
+	var base: Array = SoldierClass.NAME
+	if k >= 0 and k < base.size():
+		var raw := String(base[k])
+		if raw != "":
+			var t := tr(raw)
+			return raw if (t == "" or t == raw) else t
+	return String(INF_NAMES.get(k, "兵种%d" % k))
+
+
 func _save_custom() -> void:
 	if api == null:
 		return
 	api.save_json(CUSTOM_FILE, {"veh": _custom_veh, "inf": _custom_inf, "presets": _presets,
-		"custom_global": _custom_global})
+		"custom_global": _custom_global,
+		"fac_veh": _fac_veh, "fac_inf": _fac_inf})
 
 
 func _reset_custom_values() -> void:
+	if _edit_fac != "":
+		_fac_veh.erase(_edit_fac)
+		_fac_inf.erase(_edit_fac)
+		_save_custom()
+		_apply_custom_all()
+		_refresh_sub()
+		return
 	for k in KIND_SCALE.keys():
 		_custom_veh[k] = float(KIND_SCALE[k])
 	for k in INF_SCALE.keys():
@@ -465,6 +827,21 @@ func _reset_custom_values() -> void:
 
 
 func _nudge_custom(table: String, key: int, d: float) -> void:
+	if _edit_fac != "":
+		if table == "veh":
+			if not _fac_veh.has(_edit_fac):
+				_fac_veh[_edit_fac] = {}
+			var t: Dictionary = _fac_veh[_edit_fac]
+			t[key] = snappedf(clampf(float(t.get(key, _custom_veh.get(key, KIND_SCALE.get(key, 1.0)))) + d, VEH_MIN, VEH_MAX), 0.01)
+		else:
+			if not _fac_inf.has(_edit_fac):
+				_fac_inf[_edit_fac] = {}
+			var t2: Dictionary = _fac_inf[_edit_fac]
+			t2[key] = snappedf(clampf(float(t2.get(key, _custom_inf.get(key, INF_SCALE.get(key, 1.0)))) + d, INF_MIN, INF_MAX), 0.01)
+		_save_custom()
+		_apply_custom_all()
+		_refresh_sub()
+		return
 	if table == "veh":
 		_custom_veh[key] = snappedf(clampf(float(_custom_veh.get(key, 1.0)) + d, VEH_MIN, VEH_MAX), 0.01)
 	else:
@@ -530,6 +907,9 @@ func _on_tick(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	# 回退模式（非 SE 加载器）自己驱动 tick / match 事件
+	if api is Host:
+		api.fallback_tick(delta)
 	# 悬停板每帧由游戏重算百分比；这里在它之后把数值改回我们的实际血量
 	if api == null or not _active:
 		return
@@ -556,12 +936,12 @@ func _process(delta: float) -> void:
 	_patch_marks()
 
 
-func _veh_cap(kind: int) -> float:
+func _veh_cap(kind: int, fac: String = "") -> float:
 	# 该单位在“我们口径”下的满血值：按单位修正开启时 = 300×系数×全局倍率；
 	# 关掉修正（原版档）时退回官方上限，保证原版档满血仍是 100%。
 	var g := float(api.get_setting("armor_scale", 1.6))
 	if _difficulty == CUSTOM or bool(api.get_setting("kind_balance", true)):
-		return maxf(300.0 * _armor_for(kind, g), 1.0)
+		return maxf(300.0 * _armor_for(kind, g, fac), 1.0)
 	return maxf(_vanilla_max(kind), 1.0)
 
 
@@ -582,7 +962,7 @@ func _patch_hull_cards() -> void:
 		if vv == null or not is_instance_valid(vv):
 			continue
 		var kind := int(vv.get("kind"))
-		var cap := _veh_cap(kind)
+		var cap := _veh_cap(kind, _fac_of(vv))
 		var actual := maxf(float(vv.get("hp")), 0.0)
 		(vm as Dictionary)["hp"] = clampf(actual / cap, 0.0, 1.0)
 		(vm as Dictionary)["hp_word"] = "%d/%d" % [int(ceil(actual)), int(ceil(cap))]
@@ -608,7 +988,7 @@ func _patch_marks() -> void:
 			if bool(hull.get("dead")):
 				continue
 			var kind := int(hull.get("kind"))
-			var cap := _veh_cap(kind)
+			var cap := _veh_cap(kind, _fac_of(hull))
 			var frac := clampf(float(hull.get("hp")) / maxf(cap, 1.0), 0.0, 1.0)
 			if absf(float((e as Dictionary).get("str", 1.0)) - frac) > 0.01:
 				(e as Dictionary)["str"] = frac
@@ -617,7 +997,6 @@ func _patch_marks() -> void:
 
 func _patch_army_cards() -> void:
 	# 军队栏（屏幕下方那排单位卡片）的血条也按我们的上限算
-	var g := float(api.get_setting("armor_scale", 1.6))
 	for b in _army_nodes:
 		if b == null or not is_instance_valid(b):
 			continue
@@ -631,7 +1010,7 @@ func _patch_army_cards() -> void:
 			if hull == null or not is_instance_valid(hull) or not (hull is Vehicle):
 				continue
 			var kind := int(hull.get("kind"))
-			var cap := _veh_cap(kind)
+			var cap := _veh_cap(kind, _fac_of(hull))
 			var frac := clampf(float(hull.get("hp")) / cap, 0.0, 1.0)
 			if absf(float(c.get("frac")) - frac) > 0.002:
 				c.set("frac", frac)
@@ -640,7 +1019,6 @@ func _patch_army_cards() -> void:
 
 func _patch_roster_rows() -> void:
 	# 左下角列表里载具行的血量比例
-	var g := float(api.get_setting("armor_scale", 1.6))
 	for d in _dossier_nodes:
 		if d == null or not is_instance_valid(d):
 			continue
@@ -657,7 +1035,7 @@ func _patch_roster_rows() -> void:
 			if body == null or not is_instance_valid(body) or not (body is Vehicle):
 				continue
 			var kind := int(body.get("kind"))
-			var cap := _veh_cap(kind)
+			var cap := _veh_cap(kind, _fac_of(body))
 			(r as Dictionary)["hp"] = clampf(float(body.get("hp")) / cap, 0.0, 1.0)
 
 
@@ -672,7 +1050,7 @@ func _patch_plates() -> void:
 		if bool(t.get("dead")):
 			continue
 		var kind := int(t.get("kind"))
-		var maxv := 300.0 * _armor_for(kind, g)
+		var maxv := 300.0 * _armor_for(kind, g, _fac_of(t))
 		var frac := clampf(float(t.get("hp")) / maxf(maxv, 1.0), 0.0, 1.0)
 		var tag := "" if frac >= 0.995 else "%d%%" % int(ceil(frac * 100.0))
 		var meter := -1.0 if frac >= 0.995 else frac
@@ -726,7 +1104,9 @@ func _soldier_class(s) -> int:
 	return int(klass.get("kind"))
 
 
-func _inf_factor(k: int) -> float:
+func _inf_factor(k: int, fac: String = "") -> float:
+	if fac != "" and _fac_inf.has(fac) and (_fac_inf[fac] as Dictionary).has(k):
+		return float((_fac_inf[fac] as Dictionary)[k])
 	if _difficulty == CUSTOM:
 		return float(_custom_inf.get(k, INF_SCALE.get(k, 1.0)))
 	return float(INF_SCALE.get(k, 1.0))
@@ -760,7 +1140,7 @@ func _tick_soldiers() -> void:
 			continue
 		var hp := float(s.get("hp"))
 		if per_unit and not _sol_hp.has(id) and hp >= 99.0:
-			var f := _inf_factor(_soldier_class(s))
+			var f := _inf_factor(_soldier_class(s), _fac_of(s))
 			if f != 1.0:
 				hp = 100.0 * f
 				s.set("hp", hp)
@@ -799,7 +1179,7 @@ func _tick_vehicles(dt: float) -> void:
 		var st = _veh.get(id, null)
 		if st == null:
 			var kind := int(v.get("kind"))
-			var sc := _armor_for(kind, g)
+			var sc := _armor_for(kind, g, _fac_of(v))
 			# 以 300 为统一基准：原版各车型血量差异很大（卡车仅 78），
 			# 这里按“表里写多少就是多少”重设为 300×系数，避免二次缩放。
 			var target := 300.0 * sc
@@ -866,20 +1246,26 @@ func _tick_sheets(g: float) -> void:
 		if kind < 0:
 			continue
 		var target := 300.0 * _armor_for(kind, g)
-		var old := float(vm.get("hp", 300.0))
-		if absf(old - target) < 0.5:
+		# 首次接管时记下游戏原本的数字；之后每次切档都从原值重算，避免重复缩放
+		if not vm.has("_rp_orig"):
+			vm["_rp_orig"] = float(vm.get("hp", 300.0))
+			var t0 = vm.get("takes", [])
+			vm["_rp_takes0"] = (t0 as Array).duplicate(true) if t0 is Array else []
+		var orig := float(vm["_rp_orig"])
+		if absf(float(vm.get("_rp_applied", -1.0)) - target) < 0.01:
 			continue
-		var ratio := target / maxf(old, 0.01)
-		var takes = vm.get("takes", [])
-		if takes is Array and not takes.is_empty():
+		var ratio := target / maxf(orig, 0.01)
+		var takes0 = vm.get("_rp_takes0", [])
+		if takes0 is Array and not takes0.is_empty():
 			var nt: Array = []
-			for row in takes:
+			for row in takes0:
 				var r: Array = (row as Array).duplicate()
 				for i in range(1, r.size()):
 					r[i] = int(round(float(r[i]) * ratio))
 				nt.append(r)
 			vm["takes"] = nt
 		vm["hp"] = target
+		vm["_rp_applied"] = target
 		n.call("queue_redraw")
 
 
@@ -1030,10 +1416,10 @@ func _toggle_menu() -> void:
 	if _menu == null:
 		_build_menu()
 	_menu.visible = not _menu.visible
-	if _menu.visible:
-		if _sub_menu != null:
-			_sub_menu.visible = false
-		_refresh_menu()
+	if not _menu.visible:
+		_hk_capture = ""
+		return
+	_refresh_menu()
 
 
 func _build_menu() -> void:
@@ -1109,6 +1495,9 @@ func _build_sub_view() -> void:
 		"preset":
 			tl.text = "数值预设"
 			_build_preset_list()
+		"hotkey":
+			tl.text = "热键设置"
+			_build_hotkey_list()
 
 
 func _back_to_main() -> void:
@@ -1118,11 +1507,11 @@ func _back_to_main() -> void:
 
 func _build_main_view() -> void:
 	var title := Label.new()
-	title.text = "拟真强化 · Realism+ v1.7.11"
+	title.text = "拟真强化 · Realism+ v1.9.1"
 	title.add_theme_font_size_override("font_size", 20)
 	_menu_box.add_child(title)
 	var sub := Label.new()
-	sub.text = "F8 开关本面板 · F6 切换难度"
+	sub.text = "%s 开关本面板 · %s 切换难度" % [_hk_text(_hk_menu), _hk_text(_hk_cycle)]
 	sub.modulate = Color(1, 1, 1, 0.6)
 	_menu_box.add_child(sub)
 	_menu_box.add_child(HSeparator.new())
@@ -1156,6 +1545,10 @@ func _build_main_view() -> void:
 	b_pre.text = "数值预设（保存 / 载入）…"
 	b_pre.pressed.connect(func(): _open_sub("preset"))
 	_menu_box.add_child(b_pre)
+	var b_hk := Button.new()
+	b_hk.text = "热键设置（%s / %s）…" % [_hk_text(_hk_menu), _hk_text(_hk_cycle)]
+	b_hk.pressed.connect(func(): _open_sub("hotkey"))
+	_menu_box.add_child(b_hk)
 	_menu_box.add_child(HSeparator.new())
 	var close := Button.new()
 	close.text = "关闭面板"
@@ -1241,31 +1634,52 @@ func _refresh_sub() -> void:
 
 
 
+func _fac_selector(table: String) -> Control:
+	var row := HBoxContainer.new()
+	var lb := Label.new()
+	lb.text = "阵营："
+	lb.custom_minimum_size = Vector2(60, 0)
+	row.add_child(lb)
+	var opts := [["", "全部"], ["blue", "蓝方"], ["red", "红方"], ["rebels", "叛军"]]
+	for o in opts:
+		var b := Button.new()
+		b.text = String(o[1])
+		b.disabled = _edit_fac == String(o[0])
+		b.pressed.connect(func():
+			_edit_fac = String(o[0])
+			_refresh_sub()
+		)
+		row.add_child(b)
+	var hint := Label.new()
+	hint.text = "（选中某阵营后，这里改的系数只对该阵营生效）"
+	hint.modulate = Color(1, 1, 1, 0.5)
+	row.add_child(hint)
+	return row
+
+
 func _build_veh_list() -> void:
+	_sub_box.add_child(_fac_selector("veh"))
 	var tip := Label.new()
-	tip.text = "载具耐久系数（×原版血量）｜当前档位：%s" % _difficulty
+	tip.text = "载具耐久系数（×原版血量）｜当前档位：%s｜%s" % [_difficulty, _fac_label(_edit_fac)]
 	tip.modulate = Color(1, 1, 1, 0.65)
 	_sub_box.add_child(tip)
-	var keys := KIND_SCALE.keys()
-	keys.sort()
-	for k in keys:
+	for k in _veh_kinds():
 		_add_value_row(int(k), "veh", VEH_STEP)
 	var bar := HBoxContainer.new()
 	var reset := Button.new()
-	reset.text = "全部恢复默认"
+	reset.text = "恢复本阵营默认" if _edit_fac != "" else "全部恢复默认"
 	reset.pressed.connect(_reset_custom_values)
 	bar.add_child(reset)
 	_sub_box.add_child(bar)
 
 
 func _build_inf_list() -> void:
+	_sub_box.add_child(_fac_selector("inf"))
 	var tip := Label.new()
-	tip.text = "步兵血量系数（100 血 × 系数）｜当前档位：%s" % _difficulty
+	tip.text = "步兵血量系数（100 血 × 系数）｜当前档位：%s｜%s" % [_difficulty, _fac_label(_edit_fac)]
 	tip.modulate = Color(1, 1, 1, 0.65)
 	_sub_box.add_child(tip)
-	var keys := INF_SCALE.keys()
-	keys.sort()
-	for k in keys:
+	for k in _inf_kinds():
 		_add_value_row(int(k), "inf", INF_STEP)
 	var bar := HBoxContainer.new()
 	var reset := Button.new()
@@ -1275,17 +1689,69 @@ func _build_inf_list() -> void:
 	_sub_box.add_child(bar)
 
 
+func _build_hotkey_list() -> void:
+	var tip := Label.new()
+	tip.text = "点「修改」后按下想用的键（Esc 取消）。关闭后立即生效，并写入 user://realism_plus_hotkeys.json"
+	tip.modulate = Color(1, 1, 1, 0.65)
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.custom_minimum_size = Vector2(400, 0)
+	_sub_box.add_child(tip)
+	_sub_box.add_child(HSeparator.new())
+	_sub_box.add_child(_hotkey_row("打开 / 关闭面板", "menu"))
+	_sub_box.add_child(_hotkey_row("切换难度", "cycle"))
+	_sub_box.add_child(HSeparator.new())
+	var reset := Button.new()
+	reset.text = "恢复默认热键（F8 面板 / F6 难度）"
+	reset.pressed.connect(func():
+		_hk_menu = KEY_F8
+		_hk_cycle = KEY_F6
+		_hk_capture = ""
+		_save_hotkeys()
+		_refresh_sub()
+	)
+	_sub_box.add_child(reset)
+
+
+func _hotkey_row(text: String, which: String) -> Control:
+	var row := HBoxContainer.new()
+	var lb := Label.new()
+	lb.text = text
+	lb.custom_minimum_size = Vector2(180, 0)
+	row.add_child(lb)
+	var val := Label.new()
+	var code := _hk_menu if which == "menu" else _hk_cycle
+	var editing := _hk_capture == which
+	val.text = "按下新按键…" if editing else _hk_text(code)
+	val.custom_minimum_size = Vector2(120, 0)
+	val.modulate = Color(1, 0.8, 0.3) if editing else Color(1, 1, 1, 0.9)
+	row.add_child(val)
+	var btn := Button.new()
+	btn.text = "取消" if editing else "修改"
+	btn.pressed.connect(func():
+		_hk_capture = "" if editing else which
+		_refresh_sub()
+	)
+	row.add_child(btn)
+	return row
+
 func _add_value_row(key: int, table: String, step: float) -> void:
 	var row := HBoxContainer.new()
 	var lb := Label.new()
 	if table == "veh":
-		lb.text = "%d. %s" % [key, VEH_NAMES.get(key, "载具%d" % key)]
+		lb.text = "%d. %s" % [key, _veh_name(key, _edit_fac)]
 	else:
-		lb.text = "%d. %s" % [key, INF_NAMES.get(key, "兵种%d" % key)]
+		lb.text = "%d. %s" % [key, _inf_name(key, _edit_fac)]
 	lb.custom_minimum_size = Vector2(240, 0)
 	lb.clip_text = true
 	row.add_child(lb)
-	var cur := float(_custom_veh.get(key, 1.0)) if table == "veh" else float(_custom_inf.get(key, 1.0))
+	var cur := 1.0
+	if _edit_fac != "":
+		if table == "veh":
+			cur = float((_fac_veh.get(_edit_fac, {}) as Dictionary).get(key, _custom_veh.get(key, KIND_SCALE.get(key, 1.0))))
+		else:
+			cur = float((_fac_inf.get(_edit_fac, {}) as Dictionary).get(key, _custom_inf.get(key, INF_SCALE.get(key, 1.0))))
+	else:
+		cur = float(_custom_veh.get(key, 1.0)) if table == "veh" else float(_custom_inf.get(key, 1.0))
 	var minus := Button.new()
 	minus.text = "-"
 	minus.pressed.connect(func(): _nudge_custom(table, key, -step))
