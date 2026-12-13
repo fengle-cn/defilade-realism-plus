@@ -1,3 +1,5 @@
+> **v1.9.2 已发布**：单位名动态识别、阵营级系数、整合包组件版、面板修复 → [Release 说明](https://github.com/fengle-cn/defilade-realism-plus/releases/tag/v1.9.2)
+
 # 拟真强化 · Realism+
 
 Defilade Demo 的战斗拟真强化模组（DefiladeSE 模组），规则对 **AI 与玩家同等生效**。
@@ -55,3 +57,13 @@ Defilade Demo 的战斗拟真强化模组（DefiladeSE 模组），规则对 **A
 ## License
 
 MIT
+
+## v1.9.2 更新要点
+
+- 单位名动态识别：换皮/新增单位优先显示游戏内名字（如 99A），支持 
+ealism_plus_names.json 覆盖
+- 阵营级系数：面板顶部可切 全部 / 蓝方 / 红方 / 叛军，同一车型两边可单独设
+- 整合包组件版：mods/realism_plus/（mod.json + entry.gd + shim.gd + core_main.gd），供统一整合包 v9.10 加载
+- 修复：切档后属性页/档案卡数值不刷新、修理夹回原版上限、子页面打不开、热键捕获误绑
+
+完整更新见 [Release v1.9.2](https://github.com/fengle-cn/defilade-realism-plus/releases/tag/v1.9.2)。
