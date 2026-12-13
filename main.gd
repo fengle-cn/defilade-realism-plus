@@ -1,5 +1,5 @@
 extends Node
-## 拟真强化 · Realism+  v1.9.1
+## 拟真强化 · Realism+  v1.9.2
 ## 加载器适配：所有宿主调用集中在 Host 适配层（DefiladeSE 直通；换别的加载器走回退实现）
 ## DefiladeSE 模组：规则对 AI 与玩家同等生效。
 ## 难度档位：原版 / 平衡 / 硬核 / 自定义（逐单位改数值，改完即时生效）
@@ -58,6 +58,18 @@ const INF_NAMES := {
 	5: "火箭筒手", 6: "无人机操作员", 7: "迫击炮射手", 8: "迫击炮弹药手",
 	9: "医疗后送兵", 10: "工兵", 11: "车组", 12: "搬运工", 13: "防空导弹兵",
 	14: "反坦克导弹手", 15: "反坦克弹药手", 16: "狙击手", 17: "观察员",
+}
+
+# kind → CommandLayer.Tool（用于读取社区整合包写进 Engine meta 的替换单位名）
+const VEH_TOOL := {
+	0: 15, 1: 14, 2: 19, 3: 16, 4: 17, 5: 18, 6: 23, 7: 34,
+	8: 35, 9: 36, 10: 30, 11: -1, 12: 47, 13: 48, 14: 51, 15: -1,
+	16: 52, 17: -1, 18: 61, 19: 64, 20: 65, 21: 62, 22: 63, 23: 66,
+	24: 75, 25: 78, 26: 81, 27: 79, 28: 80,
+}
+const INF_TOOL := {
+	0: 9, 1: 10, 2: 12, 3: 11, 5: 27, 6: 13, 7: 21, 8: -1, 9: 29,
+	10: 31, 11: -1, 12: -1, 13: 49, 14: 56, 15: -1, 16: 59, 17: -1,
 }
 
 const CUSTOM_FILE := "user://realism_plus_custom.json"
@@ -190,10 +202,18 @@ class Host extends RefCounted:
 
 	func _walk(n, script_name: String, out: Array) -> void:
 		var sc = n.get_script()
-		if sc != null and String(sc.resource_path).ends_with(script_name):
+		# 兼容 .gd / .gdc / .remap：按「去掉扩展名的文件名」比较，避免换加载器后匹配不到
+		if sc != null and _stem(String(sc.resource_path)) == _stem(script_name):
 			out.append(n)
 		for c in n.get_children():
 			_walk(c, script_name, out)
+
+	func _stem(p: String) -> String:
+		var b := p.get_file()
+		for ext in [".gdc", ".gd", ".remap"]:
+			if b.ends_with(ext):
+				return b.substr(0, b.length() - ext.length())
+		return b
 
 	func get_vehicles() -> Array:
 		if _has("get_vehicles"):
@@ -782,6 +802,12 @@ func _veh_name(k: int, fac: String = "") -> String:
 		return String((_names_fac[fac] as Dictionary)[k])
 	if _names.has(k):
 		return String(_names[k])
+	var live := _live_veh_name(k)
+	if live != "":
+		return live
+	var tl := _meta_name(int(VEH_TOOL.get(k, -1)))
+	if tl != "":
+		return tl
 	var base: Array = Vehicle.KIND_NAME
 	if k >= 0 and k < base.size():
 		var raw := String(base[k])
@@ -792,6 +818,9 @@ func _veh_name(k: int, fac: String = "") -> String:
 
 
 func _inf_name(k: int, fac: String = "") -> String:
+	var tl := _meta_name(int(INF_TOOL.get(k, -1)))
+	if tl != "":
+		return tl
 	var base: Array = SoldierClass.NAME
 	if k >= 0 and k < base.size():
 		var raw := String(base[k])
@@ -799,6 +828,39 @@ func _inf_name(k: int, fac: String = "") -> String:
 			var t := tr(raw)
 			return raw if (t == "" or t == raw) else t
 	return String(INF_NAMES.get(k, "兵种%d" % k))
+
+
+func _live_veh_name(k: int) -> String:
+	## 场上已有该型号时，直接读它当前的显示名（换皮模组会在 label() 里返回新名字）。
+	if api == null:
+		return ""
+	for v in api.get_vehicles():
+		if v == null or not is_instance_valid(v):
+			continue
+		if int(v.get("kind")) != k:
+			continue
+		var s := ""
+		if v.has_method("label"):
+			s = String(v.call("label"))
+		elif v.has_method("display_name"):
+			s = String(v.call("display_name"))
+		if s != "":
+			return s
+	return ""
+
+
+func _meta_name(tool: int) -> String:
+	## 社区整合包把替换/新增单位名写进 Engine meta（如 community_china_labels: {tool: 名字}）。
+	if tool < 0:
+		return ""
+	for key in ["community_china_labels", "community_labels", "unit_labels"]:
+		if Engine.has_meta(key):
+			var d = Engine.get_meta(key)
+			if d is Dictionary and (d as Dictionary).has(tool):
+				var s := String((d as Dictionary)[tool])
+				if s != "":
+					return s
+	return ""
 
 
 func _save_custom() -> void:
@@ -1507,7 +1569,7 @@ func _back_to_main() -> void:
 
 func _build_main_view() -> void:
 	var title := Label.new()
-	title.text = "拟真强化 · Realism+ v1.9.1"
+	title.text = "拟真强化 · Realism+ v1.9.2"
 	title.add_theme_font_size_override("font_size", 20)
 	_menu_box.add_child(title)
 	var sub := Label.new()
@@ -1845,4 +1907,3 @@ func _build_preset_list() -> void:
 		_refresh_sub())
 	foot.add_child(to_custom)
 	_sub_box.add_child(foot)
-
