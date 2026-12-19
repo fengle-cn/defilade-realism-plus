@@ -50,6 +50,7 @@ var force_absent := false
 var _poll_t := 0.0
 var _sig := ""
 var _seen_states := []
+var _ui_sig := ""
 
 
 func setup(p_host, p_api) -> void:
@@ -424,3 +425,133 @@ func status_line(s) -> String:
 	if parts.is_empty():
 		return "KOH1：无伤情记录"
 	return "KOH1：" + " ｜ ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# v2.9.0：多行只读状态块（供 infantry_ui.gd 显示；只读 koh1 公开 API）
+# 返回 [{text}]；状态：ABSENT→[]；客户端未同步/UNSUPPORTED→提示行；COMPAT→
+#   断肢伤势（get_medical_status.lines 全部行，最多 3 行原样）
+#   行动/失能（downed / incapacitated|incap / mobile / requires_stretcher / arms_lost / legs_lost）
+#   后送（evac_tier 0 自救 / 1 战地急救 / 2 担架→帐篷 / 3 危重后送 + evac_state + blocked）
+#   分诊（get_triage().need：basic→战地急救/基础、surgery→外科/医院、rehab→康复/义肢，新值原样；policy/tier）
+# ---------------------------------------------------------------------------
+
+const EVAC_TIER_ZH := ["自救", "战地急救", "担架→帐篷", "危重后送"]
+const TRIAGE_NEED_ZH := {"basic": "战地急救/基础", "surgery": "外科/医院", "rehab": "康复/义肢"}
+
+
+func triage_need_text(need: String) -> String:
+	var k := need.strip_edges()
+	if k == "":
+		return "无"
+	if TRIAGE_NEED_ZH.has(k):
+		return str(TRIAGE_NEED_ZH[k])
+	# 未知新值按原值显示（不丢弃）
+	return k
+
+
+func evac_tier_text(tier: int) -> String:
+	return str(EVAC_TIER_ZH[clampi(tier, 0, 3)])
+
+
+func _is_client_now() -> bool:
+	if host_node != null and is_instance_valid(host_node) and host_node.has_method("_mp_is_client"):
+		return bool(host_node.call("_mp_is_client"))
+	return false
+
+
+func _ui_log_rows(rows: Array) -> Array:
+	# 仅当 UI 行集合变化时输出 [realism][koh1] UI ...（避免 10Hz 刷屏）
+	var s := ""
+	for r in rows:
+		if r is Dictionary:
+			s += str((r as Dictionary).get("text", "")) + "|"
+	if s != _ui_sig:
+		_ui_sig = s
+		var line := "[realism][koh1] UI rows=%d %s" % [rows.size(), s]
+		if api != null and api.has_method("log_info"):
+			api.log_info(line)
+		else:
+			print(line)
+	return rows
+
+
+func status_block(s) -> Array:
+	var rows: Array = []
+	if state == ST_ABSENT:
+		return _ui_log_rows(rows)
+	if _is_client_now() and not net_full:
+		rows.append({"text": "KOH1：未同步（以房主为准）"})
+		return _ui_log_rows(rows)
+	if state == ST_UNSUPPORTED:
+		rows.append({"text": "KOH1：已启用但接口不可识别（Realism+ 已让位物理层）"})
+		return _ui_log_rows(rows)
+	if s == null or not is_instance_valid(s):
+		rows.append({"text": "KOH1：无数据"})
+		return _ui_log_rows(rows)
+	var id: int = s.get_instance_id()
+	var cap: Dictionary = get_incap(id)
+	var tri: Dictionary = get_triage(id)
+	var ms: Dictionary = get_med_status(id)
+	var tier: int = get_evac_tier(id)
+	# 1) 断肢伤势：get_medical_status(id).lines 全部行原样（最多 3 行；疾病/感染等行同样原样显示）
+	var ls = ms.get("lines", [])
+	if ls is Array:
+		var n := 0
+		for l in ls:
+			if n >= 3:
+				break
+			var t := str(l)
+			if t == "":
+				continue
+			if n == 0:
+				rows.append({"text": "断肢：" + t})
+			else:
+				rows.append({"text": "　" + t})
+			n += 1
+	# 2) 行动/失能
+	if not cap.is_empty():
+		var act: Array = []
+		if cap.has("alive") and not bool(cap.get("alive", true)):
+			act.append("阵亡")
+		if bool(cap.get("downed", false)):
+			act.append("倒地")
+		if bool(cap.get("incapacitated", false)) or bool(cap.get("incap", false)):
+			act.append("失能")
+		if cap.has("mobile") and not bool(cap.get("mobile", true)):
+			act.append("无法移动")
+		if bool(cap.get("requires_stretcher", false)):
+			act.append("需担架")
+		var al := int(cap.get("arms_lost", 0))
+		var ll := int(cap.get("legs_lost", 0))
+		if al > 0:
+			act.append("断臂%d" % al)
+		if ll > 0:
+			act.append("断腿%d" % ll)
+		if act.is_empty() and cap.has("mobile") and bool(cap.get("mobile", true)):
+			act.append("可行动")
+		rows.append({"text": "行动：" + (" ｜ ".join(act) if not act.is_empty() else "无异常")})
+	# 3) 后送
+	if not cap.is_empty() or not tri.is_empty() or tier > 0:
+		var ev := "后送：" + evac_tier_text(tier)
+		var es := str(cap.get("evac_state", ""))
+		if es != "" and es != "none":
+			ev += " ｜ " + es
+		if bool(cap.get("blocked", false)):
+			ev += " ｜ 受阻"
+		rows.append({"text": ev})
+	# 4) 分诊
+	if not tri.is_empty():
+		var need_raw := str(tri.get("need", ""))
+		var tr := "分诊：" + triage_need_text(need_raw)
+		var extras: Array = []
+		if tri.has("policy") and str(tri.get("policy", "")) != "":
+			extras.append("policy=" + str(tri.get("policy", "")))
+		if tri.has("tier") and str(tri.get("tier", "")) != "":
+			extras.append("tier=" + str(tri.get("tier", "")))
+		if not extras.is_empty():
+			tr += "（" + " ".join(extras) + "）"
+		rows.append({"text": tr})
+	if rows.is_empty():
+		rows.append({"text": "KOH1：无伤情记录"})
+	return _ui_log_rows(rows)

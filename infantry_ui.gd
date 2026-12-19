@@ -113,7 +113,8 @@ func _build_panel() -> bool:
 	_panel.add_child(vb)
 	_title = _mk_label(vb, 13, Color(0.96, 0.93, 0.82), font)
 	_over = _mk_label(vb, 11, Color(0.82, 0.86, 0.9), font)
-	for i in 9:
+	# v2.9.0：koh1 多行状态块（断肢伤势最多 3 行 + 行动 + 后送 + 分诊 + 压力/老兵/状态/士气）→ 16 行容量
+	for i in 16:
 		_rows.append(_mk_label(vb, 11, NORMAL, font))
 	return true
 
@@ -123,6 +124,8 @@ func _mk_label(parent: Node, size: int, color: Color, font) -> Label:
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if font is Font:
 		l.add_theme_font_override("font", font)
 	parent.add_child(l)
@@ -233,6 +236,14 @@ func status_lines(body) -> Dictionary:
 	var koh_line := ""
 	if host != null and is_instance_valid(host) and host.has_method("_koh_status_line"):
 		koh_line = str(host.call("_koh_status_line", body))
+	# v2.9.0：koh1 多行只读状态块（ABSENT → []；UNSUPPORTED/未同步 → 提示行；COMPAT → 断肢/行动/后送/分诊）
+	var koh_rows: Array = []
+	if host != null and is_instance_valid(host) and host.has_method("_koh_status_rows"):
+		var kb = host.call("_koh_status_rows", body)
+		if kb is Array:
+			koh_rows = kb
+	if koh_rows.is_empty() and koh_line != "":
+		koh_rows = [{"text": koh_line}]
 	if koh_ov:
 		wound_txt = "由断肢接管"
 	# v2.7.0：独立物理伤情（仅无 koh1 且 inf_trauma 开启）
@@ -387,11 +398,19 @@ func status_lines(body) -> Dictionary:
 	var state_word := "倒地" if downed else "站立"
 	if downed and stabilized:
 		state_word = "倒地已自稳"
-	var rows: Array = [
-		{"text": "伤势：" + wound_txt, "color": NORMAL if koh_ov else (Color(1.0, 0.62, 0.28) if not wound_bits.is_empty() else NORMAL)},
-	]
-	if trauma_row != "":
-		rows.append({"text": trauma_row, "color": Color(1.0, 0.72, 0.42)})
+	var rows: Array = []
+	if koh_ov:
+		# 保留“伤势：由断肢接管”含义；具体伤势由下方 koh1 多行块给出，不再显示 Realism+ 自己的流血/腿伤明细
+		rows.append({"text": "伤势：由断肢接管", "color": Color(0.78, 0.9, 1.0)})
+		for kr in koh_rows:
+			if kr is Dictionary:
+				var kt := str((kr as Dictionary).get("text", ""))
+				if kt != "":
+					rows.append({"text": kt, "color": _koh_row_color(kt)})
+	else:
+		rows.append({"text": "伤势：" + wound_txt, "color": Color(1.0, 0.62, 0.28) if not wound_bits.is_empty() else NORMAL})
+		if trauma_row != "":
+			rows.append({"text": trauma_row, "color": Color(1.0, 0.72, 0.42)})
 	rows.append({"text": "压力：" + stress_txt, "color": stress_col})
 	rows.append({"text": "老兵：" + vet_txt, "color": vet_col})
 	rows.append({"text": "状态：" + state_txt, "color": state_col})
@@ -409,13 +428,26 @@ func status_lines(body) -> Dictionary:
 			sq_col = Color(1.0, 0.86, 0.35)
 		rows.append({"text": "小队士气：%d（%s）" % [int(round(sq_morale)), sq_lab], "color": sq_col})
 		rows.append({"text": "全队士气：%d（%s）" % [int(round(tm_morale)), tm_lab], "color": NORMAL})
-	if koh_line != "":
-		rows.append({"text": koh_line, "color": Color(0.9, 0.78, 0.72)})
 	return {
 		"title": "步兵状态",
 		"over": "生命 %d ｜ %s" % [int(round(hp)), state_word],
 		"rows": rows,
 	}
+
+
+func _koh_row_color(t: String) -> Color:
+	if t.begins_with("断肢：") or t.begins_with("　"):
+		return Color(1.0, 0.72, 0.62)
+	if t.begins_with("行动："):
+		for w in ["倒地", "失能", "阵亡", "无法移动", "需担架", "断臂", "断腿"]:
+			if t.find(w) >= 0:
+				return Color(1.0, 0.62, 0.28)
+		return Color(0.82, 0.9, 0.82)
+	if t.begins_with("后送："):
+		return Color(0.78, 0.9, 1.0)
+	if t.begins_with("分诊："):
+		return Color(0.96, 0.86, 0.55)
+	return Color(0.9, 0.78, 0.72)
 
 
 func _morale_label(v: float, broken: bool) -> String:

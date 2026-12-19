@@ -1,8 +1,65 @@
-拟真强化 · Realism+ v2.8.0（DefiladeSE 模组）
-作者：枫乐
+拟真强化 · Realism+ v2.10.0（DefiladeSE 模组）
+
+v2.10.0 逐车细化载具组件盒（只改布局数据/测试/文档；不改碰撞/穿深/伤害/HP/乘员/装甲/联机协议字段；联机协议仍为 4）：
+- 28 辆地面车全部由通用模板改为逐车 AABB 布局（`crew/data/component_table.json`，version 1.1.0）：每车新增 `layout{type,powertrain,source[],confidence,pending_verify,note}`，逐车依据与置信度见模组内 `NOTES-v2.10.0-组件盒布局.md`。
+- 动力布置：MBT（坦克/TANK、Leopard 2A7V、T-90/T-90A、T-72、T-90M、M1A2）与 BMP-3、BTR-80、TOS-1A、架桥坦克、挖掘机、地面无人车 后置；M2A3、M1130、飞毛腿、多用途 APC、卡车、冰雹、武装皮卡、2S35、弹药车、雷达车、防空、MRAP、4X4、喀秋莎 前置；MT-LB 保持中左。变速箱紧邻发动机（前置车型右前发动机 + 左/中前变速箱错开，其余上下分层或左右错开）。
+- 武器/弹药/油罐/行走机构：炮塔旋转机构居中上半部（|x|≤0.25W、|z|≤0.25L），炮管前伸/炮闩居后（均在 hull 内）；T-90/T-90M/T-72/TANK/BMP-3/TOS-1A 弹药架在炮塔下方低位（轮盘），Leopard 2A7V 前左主弹药架，M1A2 炮塔尾舱高位，卡车/皮卡/火箭炮/MRAP 等在后部或货斗；油罐在侧舱（|x|≥0.25W）且不与动力舱完全重叠；履带/轮式 track_l/track_r 左右对称分侧。关键组件（engine/transmission/turret_drive/ammo_rack/fuel_tank）重叠上限收紧到 ≤10%（实测最大 4.3%）。
+- 不新增组件类型、不改组件 HP/倍率/规则、不改 `cr_comp_pick` 优先级/判定；ERA 保持无盒（6 辆主战坦克 era 不建盒），直升机保持 `heli_zone_map`（不建盒）。
+- 数据性质：high 仅用于有公开明确布置依据的 11 辆车（Leopard 2A7V、BMP-3、M2A3、T-90/T-90A、M1130、BTR-80、TOS-1A、Scud、T-72、T-90M、M1A2）；其余为公开车型/通用类别近似（medium）或具体车型不明（low，如 TANK、2S35、防空、雷达车、挖掘机、地面无人车），均标 `pending_verify=true`（MT-LB(17) 沿用 v2.4.6 为 medium/pending=false）。未逐车核对拆解图/实车测量，不宣称实车精确。
+- 测试（无头）：`POS.bounds_all_ground`、`POS.key_overlap_budget`、`POS.fix_m2a3_engine_front_right`、`POS.fix_mtlb_engine_mid_left`、`POS.fix_m1130_engine_front`、`POS.fix_scud_engine_front`、`POS.unchanged_meta`、`COMP.box_present_ground`、`COMP.box_hit_all_31` 全部通过；新增 `POS.layout_meta`、`POS.engine_layout`、`POS.turret_ring_center`、`POS.tracks_sides`、`POS.ammo_and_fuel`、`POS.key_overlap_target10`；`COMP.shot_pen_transmission` 的测试夹具改为 M2A3(9)（T-90 传动随实车后置，断言语义不变）。详见 `test-result-v2.10.0.txt`。
+- 版本同步 2.10.0：`mod.json`、`main.gd` 头部/标题、`crew_subsystem.gd::MOD_VERSION`、`rp_protocol.gd`/`rp_net.gd::MOD_VERSION`、`README.txt`、`CHANGELOG.md`；协议 4 与 v2.9.0 设置键/字段/哈希不变。
+
+v2.10.0 增补（1A，版本号保持 2.10.0、协议保持 4）：
+- 弹药悬停显示弹种种类（`ammo/ammo_ui.gd`）：鼠标移到弹药按钮（含余量 0 的 disabled 按钮，由外层包装节点接悬停）显示「ID · 弹种名 · 弹种：英文代号（中文类别名）」，例 `3BM42 · 3BM42 Mango · 弹种：APFSDS（尾翼稳定脱壳穿甲弹）`；中文映射覆盖 APFSDS/APDS/AP/HEAT/HE/HEI/API/HEIAP/Canister/ATGM/Rocket/Smoke/SAM/Artillery/MLRS/Missile，未知 class 原样显示不猜。
+- 装填时间显示最终值（`ammo/ammo_subsystem.gd::get_rows()` 新增 `reload_eff`）：与实际开火同一公式 `reload_time(spec, Realism+老兵系数, _cr_reload_mult())`，自动装填只取 `reload_s`，人工装填乘老兵与乘员倍率各一次；`ammo_ui.gd` 槽位标题改显示当前选中弹种最终值（如 `主炮弹种(5.0s)`），`_sig_of()` 纳入最终值，老兵晋级/乘员受伤/缺装填手时面板自动重建。联机客户端只显示房主权威值：`KIND_AMMO`/`SUB_AMMO_FULL` 槽记录尾部追加 `n × reload_eff u16`（0.01s），协议 4 与既有字段不变。
+- 老兵装填平衡：人工装填改用 Realism+ 专用系数 `VET_RELOAD_MUL=[1.0,0.945,0.89,0.83,0.76923]`（不改游戏本体 `Veterancy.GUN_RELOAD_MUL`）；最高档 10/13≈0.76923 对应 War Thunder 王牌车组比例（Leopard 2A7V 7.8→6.0、M1A2 6.5→5.0、M2A3 TOW 13→10 均≈0.769），表内新增 `reload_ace_s` 并写入 `reload_note`；满员最高老兵≈0.769×基础（不叠到 0.75 以下），缺装填手 ×2.0；自动装填各档不变。`ammo_table.json` 版本 2.1.0。
+- 增补后无头自测（0.1.250 隔离副本）：`--ammo-selftest` 165/0、`--crew-selftest` 544/0、`--rp-netselftest` 251/0（基线 122/489/250；新增 1A 用例见 CHANGELOG 与 `test-result-v2.10.0-1A.txt`）。
+
+v2.9.0 载具分弹种与断肢 UI（联机协议 3→4，不兼容 v2.8.0 及更早客户端；不新增破片系统，不改 koh1）：
+一、载具分弹种（`ammo/` 并入模组；设置 `ammo_system` 默认开，原版难度/客户端未握手回退；关闭 `ammo_system` 完全等同 v2.8.0）
+- 受支持 8 辆车共 9 个槽位（其余 24 辆车不启用分弹种/不改进弹链、直升机、火炮/MLRS/SAM/SCUD 装填）：TANK(0) 主炮；LEOPARD 2A7V(7) 主炮；BMP-3(8) 主炮+导弹；M2A3 Bradley(9) 导弹；T-90/T-90A(12) 主炮；T-72(27) 主炮；T-90M(29) 主炮；M1A2(30) 主炮。
+- 弹种与弹药池（表内权重，最大余数法分配；池和始终等于 hull_ammo.shells/tows；打空按表顺序回退；全空不发射空弹）：
+  * TANK(0) shell：3BM42×10 / 3BM46×4 / 3BK18M×4 / 3OF26×6（基准 24，默认 3BM42）
+  * LEOPARD 2A7V(7) shell：DM53A1×10 / DM63A1×4 / DM12A1×4 / DM11×6（基准 24，默认 DM53A1）
+  * BMP-3(8) shell：3UOF19×12；tow：9M117M1×4（基准 12 / 4）
+  * M2A3 Bradley(9) tow：TOW2B×4（基准 4）
+  * T-90 (T-90A)(12) shell：3BM42×10 / 3BM46×4 / 3BK18M×4 / 3OF26×6（基准 24，默认 3BM42）
+  * T-72(27) shell：3BM22×8 / 3BM42×6 / 3BK18M×4 / 3OF26×6（基准 24，默认 3BM22）
+  * T-90M(29) shell：3BM60×10 / 3BM42×4 / 3BK18M×4 / 3OF26×6（基准 24，默认 3BM60）
+  * M1A2(30) shell：M829A2×12 / M829A3×4 / M830A1×6 / M1028×2（基准 24，默认 M829A2）
+- 装填时间（取 War Thunder Wiki 对应载具 Reload 的“白板/基础/未加乘员等级”值，不取满级/王牌；WT 无对应页时取公开同族数据并在表内标注不确定性）：
+  | 载具(槽位) | reload_s | 模式 | WT 来源/说明 |
+  | TANK(0) shell | 7.0 | auto | https://wiki.warthunder.com/T-90A （WT 无通用 TANK；游戏 Kind.TANK 默认映射 T-90 系列，取 T-90A 125mm 2A46M-5 自动装填 7s；型号不确定性） |
+  | LEOPARD 2A7V(7) shell | 7.8 | manual | https://wiki.warthunder.com/Leopard_2A7V （120mm Rh120 L/55 A1 basic 7.8s；aces 6.0s；取 7.8s） |
+  | BMP-3(8) shell | 4.0 | auto | https://wiki.warthunder.com/BMP-3 （100mm 2A70 Autoloader 4s，48 发/待发 22） |
+  | BMP-3(8) tow | 4.0 | auto | 同上（WT 未单列 9M117M1 炮射导弹装填；同炮自动装填按 4s 计，存在不确定性） |
+  | M2A3 Bradley(9) tow | 13.0 | manual | https://wiki.warthunder.com/M3A3_Bradley （M2A3 页面 404；取同族 M3A3 BGM-71 TOW basic 13s；aces 10s；2 发待发；同族不确定性） |
+  | T-90/T-90A(12) shell | 7.0 | auto | https://wiki.warthunder.com/T-90A （125mm 2A46M-5 Autoloader 7s） |
+  | T-72(27) shell | 7.0 | auto | https://wiki.warthunder.com/T-72A （游戏未细分型号；T-72A 125mm 2A46 7s；不确定性） |
+  | T-90M(29) shell | 7.0 | auto | https://wiki.warthunder.com/T-90M （125mm 2A46M-5 Autoloader 7s） |
+  | M1A2(30) shell | 6.5 | manual | https://wiki.warthunder.com/M1A2_Abrams （120mm M256 basic 6.5s；aces 5.0s；取 6.5s） |
+  - 公式：auto（自动装填机）只取 `reload_s`（乘员等级/装填手不影响机械装填）；manual（人工装填）为 `reload_s × Realism+ 老兵系数 VET_RELOAD_MUL[crew_grade] × Realism+ 乘员倍率(_cr_reload_mult)`（v2.10.0 1A 起改用 Realism+ 专用系数，不再用原版 `Veterancy.GUN_RELOAD_MUL`；最高档 0.76923）。`vehicle_refined._fire`/`_fire_tow` 直接覆盖 `_reload_t`/`_tow_t`，倍率只算一次，不二次乘旧 `RELOAD=13.5`/`TOW_RELOAD=45.0`；无 `reload_s` 时回退旧常量。`ammo` 条目可单独覆盖槽位 `reload_s/reload_mode/reload_source`。主炮弹壳与 TOW 各用对应弹种装填，互不串用。`crew_refinement` 关闭时弹药仍可单独工作（只不启用乘员/装甲/跳弹逻辑）。
+- AI 自动选弹（`ammo_auto_ai` 默认开；仅单机/房主）：装甲目标→最高穿深 APFSDS/AP（无则 HEAT/ATGM/HE）；轻/软目标→HEAT（无则 HE）；步兵目标且无载具目标→HE（无则 HEAT/ATGM/APFSDS/AP）；空中目标→SAM/AA/HEI/HE（无合适弹种保持）；无目标保持当前弹种不随机切换；一次射击只结算一次。玩家载具默认手动（`ammo_auto_player=false`），AI 自动选弹不会覆盖玩家手动选择；开启后玩家车也自动选弹（手动改选仍生效于下一发）。
+- 手动切弹：选中单辆受支持载具后左下角弹药条（每槽一行，▶ 高亮当前弹种，显示余量与该弹种装填秒数，可点击切换；自动避让原版左下角载具卡与 Realism+ 乘员/步兵底部面板；多选/未选中/原版难度/客户端未同步时隐藏并回退原版）；`Alt+V` 循环切换（跳过余量 0 的弹种；多选同类载具一起切；只影响下一发，不重置进行中的装填，无额外费用）。
+二、联机（协议 4；与 v2.8.0 客户端不兼容）
+- `PROTO=4`、`MOD_VERSION=2.9.0`；`SYNC_KEYS` 新增 `ammo_system/ammo_auto_ai/ammo_auto_player`；协议 3 的 HELLO/ACK 直接拒绝。
+- 新增 `KIND_AMMO=255`（0.1.250 原生 NetPart 未占用）与 `SUB_AMMO_FULL=7`：房主每 1 秒心跳 + 状态变化时发送受支持载具弹药快照（槽位、当前所选索引/对应表内弹种、各弹种余量/上限、主炮与 TOW 剩余装填、已开火次数、版本序号、玩家标志），晚加入客户端随 `SUB_AMMO_FULL` 收全量；客户端 UI 只读快照，不本地扣弹、不本地自动选弹。
+- 客户端切弹发 `MSG_RP t=3`（u32 载具 net_id、u16 槽位、u16 弹种索引）；房主用 `Net.session` 的 peer→team 映射（team_of Callable 或 clients[id].team，读不到按 host_versus 默认）校验该客户端队伍拥有/可指挥该载具后调用 `host_select`；他队/未知/已毁/非法槽位/非法索引/截断载荷均拒绝并记录，保持旧状态；客户端等待房主新快照。房主权威结算；断开/重置/对局结束清空状态。设置同步三项，客户端 Alt+F8 只读。
+三、koh1 双开时步兵面板（只读 koh1 公开 API，不修改/不打包 koh1；保留旧 `status_line` 兼容）
+- 选中单个步兵后，`infantry_ui.gd` 显示完整只读块（行容量 16，520 宽自动换行，空行隐藏，不压下方按钮）：
+  * 保留“伤势：由断肢接管”（不再显示 Realism+ 自己的流血/腿伤明细，不重复两套“伤势”）
+  * 断肢：`get_medical_status(id).lines` 全部行原样（最多 3 行；疾病/感染等行同样原样，如“左腿已断 · 右腿贯穿伤2 · 出血1.5”“留院治疗中 12s”“肢体质量 0.75”）
+  * 行动：倒地/失能（incapacitated|incap）/无法移动（mobile=false）/需担架/断臂 N/断腿 N/阵亡（alive=false）
+  * 后送：`evac_tier` 0 自救、1 战地急救、2 担架→帐篷、3 危重后送，附 `evac_state` 与“受阻”（blocked）
+  * 分诊：`get_triage().need`：basic→战地急救/基础、surgery→外科/医院、rehab→康复/义肢，新值按原样显示，并附 `policy`/`tier`
+  * 压力、老兵、状态提示、小队/全队士气照旧。
+- 状态：无 koh1（ABSENT）完全不显示 koh1 行；KOH1 UNSUPPORTED 显示“KOH1：已启用但接口不可识别（Realism+ 已让位物理层）”；联机客户端 koh1 未同步显示“KOH1：未同步（以房主为准）”；koh1 启用/禁用/切换后面板即时更新不残留旧行；UI 行变化写 `[realism][koh1] UI ...` 日志。
+四、测试与限制
+- 0.1.250 隔离副本 headless：`--ammo-selftest` 122/0、`--crew-selftest` 483/0、`--rp-netselftest` 250/0（无 koh1 与真实 koh1 v5.3.4 两套副本）、`--rp-perftest` 10/0（详见 `test-result-v2.9.0.txt`）。
+- 未实机项：真实双实例联机、图形界面目视左下弹药条与步兵面板换行/避让（以无头单测与数据/节点级测试为准）。
 
 联机使用须知（v2.5.0 起）：
-- 仅限同版本、同协议、同设置的好友/私服联机（PvE/PvP）：房主权威，客户端只显示房主结果；所有玩家必须安装相同版本 Realism+（当前 v2.8.0 / 协议 3）与相同版本的断肢模组（koh1，若启用；已核对 v5.2.3 与 v5.3.4）。
+- 仅限同版本、同协议、同设置的好友/私服联机（PvE/PvP）：房主权威，客户端只显示房主结果；所有玩家必须安装相同版本 Realism+（当前 v2.10.0 / 协议 4；不兼容 v2.8.0 及更早客户端）与相同版本的断肢模组（koh1，若启用；已核对 v5.2.3 与 v5.3.4）。
 - 不同版本、未安装 Realism+、或设置不同：按 Realism+ 握手拒绝或回退关闭（设置不同时以房主设置为准，客户端只读），绝不带着不一致的规则继续。koh1 启用状态/版本/API 不一致同样拒绝或回退关闭。
 - 不做公开服务器反作弊、主机迁移或新联机架构；联机版仍属实验性，需真实双机复测。
 

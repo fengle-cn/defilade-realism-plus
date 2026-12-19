@@ -218,10 +218,31 @@ func _cr_breech_dead() -> bool:
 func _fire() -> void:
 	if _cr_breech_dead():
 		return
+	# v2.9.0：弹药子系统（独立于 crew_refinement）在 super._fire 前选弹并扣池：
+	#  - empty：弹池全空 → 不发射空弹直接返回
+	#  - ok：记 pending 供 shell_refined.launch 取 armour_k/blast_k/proj_kind 并写入本次弹种
+	#  - off / unsupported / client：走原版（沿用 v2.8.0 逻辑）
+	var gate = _cr_gate_node()
+	var ammo_spec: Dictionary = {}
+	if gate != null and bool(gate.call("ammo_is_active")):
+		var r = gate.call("ammo_fire_shell", self)
+		if r is Dictionary:
+			var st := str((r as Dictionary).get("state", ""))
+			if st == "empty":
+				return
+			if st == "ok":
+				ammo_spec = r
+				gate.call("ammo_set_pending_shell", self, ammo_spec)
 	super._fire()
 	var mult := _cr_reload_mult()
 	if mult != 1.0:
 		_reload_t *= mult
+	# 装填时间：有 reload_s 时直接按 reload_s × 原版 Veteran 倍率 × Realism+ 乘员倍率（自动装填只取 reload_s）；
+	# 覆盖 super 的旧 RELOAD 值而不是再乘一次；无数据则保留上面的旧常量回退。
+	if not ammo_spec.is_empty() and gate != null:
+		var rt: float = float(gate.call("ammo_reload_for", self, ammo_spec, _cr_reload_mult()))
+		if rt >= 0.0:
+			_reload_t = rt
 
 func _ifv_fire(at: Vector3) -> void:
 	if _cr_breech_dead():
@@ -235,10 +256,25 @@ func _ifv_fire(at: Vector3) -> void:
 func _fire_tow(at: Vector3) -> void:
 	if _cr_breech_dead():
 		return
+	var gate = _cr_gate_node()
+	var ammo_spec: Dictionary = {}
+	if gate != null and bool(gate.call("ammo_is_active")):
+		var r = gate.call("ammo_fire_tow", self)
+		if r is Dictionary:
+			var st := str((r as Dictionary).get("state", ""))
+			if st == "empty":
+				return
+			if st == "ok":
+				ammo_spec = r
+				gate.call("ammo_set_pending_tow", self, ammo_spec)
 	super._fire_tow(at)
 	var mult := _cr_reload_mult()
 	if mult != 1.0:
 		_tow_t *= mult
+	if not ammo_spec.is_empty() and gate != null:
+		var rt: float = float(gate.call("ammo_reload_for", self, ammo_spec, _cr_reload_mult()))
+		if rt >= 0.0:
+			_tow_t = rt
 
 # 传动损坏 / 油罐起火减速：AI 速度规划与实际驱动都乘速度系数（恢复后还原原值）
 # v2.4.5：发动机停机时 top_speed 直接 0；其他传动/油罐系数保持原样。

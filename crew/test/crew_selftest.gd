@@ -51,7 +51,7 @@ func run(p_core) -> void:
 	_test_t5_profiles()
 	_test_settings_registered()
 	_test_version_hp_compat()
-	_test_injection()
+	await _test_injection()
 	await _test_ui()
 	await _test_gate_toggle()
 	await _test_module_events()
@@ -61,6 +61,9 @@ func run(p_core) -> void:
 	_test_v245_fixes()
 	_test_bay_v247()
 	_test_threat_v248()
+	_test_ammo_v290()
+	_test_ammo_1a_v2100()
+	_test_koh_ui_v290()
 	Veterancy.enabled = _veterancy_was
 	for v in _veh_list:
 		if is_instance_valid(v):
@@ -731,8 +734,19 @@ func _test_gate_toggle() -> void:
 	var sh = Shell.new()
 	add_child(sh)
 	await get_tree().process_frame
-	check("T7.no_inject_when_off", sh.get_script() != gate.get("shell_refined_script") and not sh.has_method("_cr_bounce"), str(sh.get_script()))
+	# v2.9.0：ammo_system 默认开启时，即使 crew_refinement 关闭仍注入 shell_refined 以挂弹药钩子（cr_is_active=false）
+	check("T7.no_inject_when_off", sh.get_script() == gate.get("shell_refined_script") and not bool(gate.call("cr_is_active")) and bool(gate.call("ammo_is_active")), str(sh.get_script()))
 	sh.free()
+	# 两个开关都关 → 不再注入（完全等价 v2.8.0 关闭态）
+	api.set_setting("ammo_system", false)
+	gate.call("_check_gate", false)
+	var sh_b = Shell.new()
+	add_child(sh_b)
+	await get_tree().process_frame
+	check("T7.no_inject_both_off", sh_b.get_script() != gate.get("shell_refined_script") and not sh_b.has_method("_cr_bounce"), str(sh_b.get_script()))
+	sh_b.free()
+	api.set_setting("ammo_system", true)
+	gate.call("_check_gate", false)
 	var h = _harness(12)
 	var c = h["c"]
 	check("T7.crew_setup_inactive_fallback", not bool(c.cr_active) and int(c.seats()) == 2, "seats=" + str(c.seats()))
@@ -914,11 +928,15 @@ func _test_module_events() -> void:
 	_core.call("_apply_hp_drop", v5, st5, false, 60.0)
 	var g2 := _cnt()
 	check("MOD.master_off_fallback_v215", int(g1["crew_hits"]) == int(g0["crew_hits"]) and int(g2["module_event"]) == int(g0["module_event"]) and int(g2["module_fallback"]) == int(g0["module_fallback"]) + 1, "hits=%d->%d evt=%d fb=%d->%d" % [int(g0["crew_hits"]), int(g1["crew_hits"]), int(g2["module_event"]), int(g0["module_fallback"]), int(g2["module_fallback"])])
+	# v2.9.0：同时关闭 ammo_system 后与 v2.8.0 关闭态一致（不注入）
+	api.set_setting("ammo_system", false)
+	gate.call("force_check")
 	var sh_off = Shell.new()
 	add_child(sh_off)
 	await get_tree().process_frame
-	check("MOD.master_off_no_inject", sh_off.get_script() != gate.get("shell_refined_script"), str(sh_off.get_script()))
+	check("MOD.master_off_no_inject", sh_off.get_script() != gate.get("shell_refined_script") and not sh_off.has_method("_cr_bounce"), str(sh_off.get_script()))
 	sh_off.free()
+	api.set_setting("ammo_system", true)
 	api.set_setting("crew_refinement", true)
 	gate.call("force_check")
 	check("MOD.master_reenabled", bool(gate.get("active")) and str(gate.get("reason")) == "ok", str(gate.get("reason")))
@@ -1047,7 +1065,12 @@ func _test_components() -> void:
 	var v1 = h1["v"]
 	var box1: Vector3 = Vehicle.HULL[12]
 	var front_low := Vector3(0.0, box1.y * 0.25, - box1.z * 0.5)
-	var r_pen: Dictionary = gate.call("cr_resolve_shot", v1, front_low, Vector3(0.0, 0.0, - 1.0), Vector3(0.0, 0.0, 1.0), 150.0, "AP")
+	# v2.10.0：T-90 传动随实车动力舱后置，前置传动命中改用前置动力布局的 M2A3(9) 验证；跳弹/穿深仍用 T-90 v1
+	var h9 = _mod_harness(9)
+	var v9 = h9["v"]
+	var box9: Vector3 = Vehicle.HULL[9]
+	var front_low9 := Vector3(0.0, box9.y * 0.25, - box9.z * 0.5)
+	var r_pen: Dictionary = gate.call("cr_resolve_shot", v9, front_low9, Vector3(0.0, 0.0, - 1.0), Vector3(0.0, 0.0, 1.0), 150.0, "AP")
 	check("COMP.shot_pen_transmission", bool(r_pen.get("penetrated", false)) and not bool(r_pen.get("ricochet", true)) and str(r_pen.get("comp", "")) == "transmission" and int(r_pen.get("zone", -1)) == Vehicle.Zone.FRONT, str(r_pen))
 	gate.call("cr_store_shot", v1, r_pen)
 	var ev1: Dictionary = gate.call("cr_take_shot", v1, front_low + Vector3(0.0, 0.0, - 2.0), 150.0, 1.0)
@@ -1413,7 +1436,136 @@ func _test_component_positions_v246() -> void:
 			for bb in cc.get("boxes", []):
 				max_ov = maxf(max_ov, _box_overlap_ratio_v246(ebox, bb))
 		check(str(tcfg["name"]), ok_pos and in_hull and max_ov <= 0.02, "%s c=%s s=%s in=%s max_ov=%.3f" % [str(tcfg["label"]), str(c), str(ebox.get("s", [])), str(in_hull), max_ov])
+	# 5) v2.10.0 逐车布局：元数据 + 发动机方向 + 炮塔环 + 行走机构
+	var meta_bad: Array = []
+	for k in 32:
+		var em = ce.get(str(k), null)
+		if not (em is Dictionary) or bool(em.get("heli", false)):
+			continue
+		var ly = em.get("layout", null)
+		if not (ly is Dictionary):
+			meta_bad.append("%d:no_layout" % k)
+			continue
+		var conf := str((ly as Dictionary).get("confidence", ""))
+		var src = (ly as Dictionary).get("source", [])
+		if str((ly as Dictionary).get("type", "")) == "" or str((ly as Dictionary).get("powertrain", "")) == "" \
+			or not (conf in ["high", "medium", "low", "assumed"]) or not (src is Array) or (src as Array).is_empty() \
+			or not ((ly as Dictionary).get("pending_verify", null) is bool) or str((ly as Dictionary).get("note", "")) == "":
+			meta_bad.append("%d:fields" % k)
+		if conf == "high" and bool((ly as Dictionary).get("pending_verify", true)):
+			meta_bad.append("%d:high_pending" % k)
+	check("POS.layout_meta", meta_bad.is_empty(), str(meta_bad.slice(0, 8)))
+	var rear_k: Array = [0, 7, 8, 12, 14, 18, 20, 24, 25, 27, 29, 30]
+	var front_k: Array = [1, 2, 3, 4, 5, 9, 10, 11, 13, 19, 21, 22, 23, 26, 28]
+	var eng_bad: Array = []
+	for k in rear_k:
+		var c: Array = ce[str(k)]["components"]["engine"]["boxes"][0]["c"]
+		if float(c[2]) <= 0.0:
+			eng_bad.append("%d:rear" % k)
+	for k in front_k:
+		var c2: Array = ce[str(k)]["components"]["engine"]["boxes"][0]["c"]
+		if float(c2[2]) >= 0.0:
+			eng_bad.append("%d:front" % k)
+	var c17: Array = ce["17"]["components"]["engine"]["boxes"][0]["c"]
+	if not (float(c17[0]) < 0.0 and absf(float(c17[2])) <= 1.0):
+		eng_bad.append("17:mid_left")
+	check("POS.engine_layout", eng_bad.is_empty(), str(eng_bad))
+	var tur_bad: Array = []
+	var tur_n := 0
+	for k in 32:
+		var et = ce.get(str(k), null)
+		if not (et is Dictionary) or bool(et.get("heli", false)):
+			continue
+		var td = (et as Dictionary).get("components", {}).get("turret_drive", {})
+		if not bool((td as Dictionary).get("present", false)):
+			continue
+		tur_n += 1
+		var hv2: Array = (et as Dictionary).get("hull", [3.0, 2.0, 6.0])
+		var ct2: Array = (td as Dictionary)["boxes"][0]["c"]
+		if absf(float(ct2[0])) > 0.25 * float(hv2[0]) or absf(float(ct2[2])) > 0.25 * float(hv2[2]) or float(ct2[1]) < 0.5 * float(hv2[1]):
+			tur_bad.append("%d:%s" % [k, str(ct2)])
+	check("POS.turret_ring_center", tur_bad.is_empty() and tur_n >= 16, "n=%d %s" % [tur_n, str(tur_bad.slice(0, 6))])
+	var trk_bad: Array = []
+	var trk_n := 0
+	for k in 32:
+		var etk = ce.get(str(k), null)
+		if not (etk is Dictionary) or bool(etk.get("heli", false)):
+			continue
+		var compsk: Dictionary = etk.get("components", {})
+		if not bool(compsk.get("track_l", {}).get("present", false)):
+			continue
+		trk_n += 1
+		var hv3: Array = etk.get("hull", [3.0, 2.0, 6.0])
+		var bl: Dictionary = compsk["track_l"]["boxes"][0]
+		var br: Dictionary = compsk["track_r"]["boxes"][0]
+		if not (float(bl["c"][0]) < 0.0 and float(br["c"][0]) > 0.0):
+			trk_bad.append("%d:side" % k)
+		if absf(float(bl["c"][0]) + float(br["c"][0])) > 0.02:
+			trk_bad.append("%d:asym" % k)
+		if float(bl["s"][0]) > 0.28 * float(hv3[0]) or float(br["s"][0]) > 0.28 * float(hv3[0]) or float(bl["s"][2]) < 0.5 * float(hv3[2]) or float(br["s"][2]) < 0.5 * float(hv3[2]):
+			trk_bad.append("%d:size" % k)
+	check("POS.tracks_sides", trk_bad.is_empty() and trk_n == 28, "n=%d %s" % [trk_n, str(trk_bad.slice(0, 6))])
+
 	# 4) 元数据未被误改：M2A3/Scud 乘员数、Scud tyres 标签保持
+	# 6) v2.10.0 弹药/油罐关系与 <=10% 重叠目标
+	var af_bad: Array = []
+	for k in 32:
+		var ea = ce.get(str(k), null)
+		if not (ea is Dictionary) or bool(ea.get("heli", false)):
+			continue
+		var csa: Dictionary = ea.get("components", {})
+		var eng2 = csa.get("engine", {})
+		for cid in ["ammo_rack", "fuel_tank"]:
+			var cc = csa.get(cid, {})
+			if not bool(cc.get("present", false)) or not bool(eng2.get("present", false)):
+				continue
+			for ba in cc.get("boxes", []):
+				for bb in eng2.get("boxes", []):
+					if _box_overlap_ratio_v246(ba, bb) > 0.25:
+						af_bad.append("%d:%s-eng" % [k, cid])
+		var ft = csa.get("fuel_tank", {})
+		if bool(ft.get("present", false)):
+			var hv4: Array = ea.get("hull", [3.0, 2.0, 6.0])
+			var fbx: Dictionary = ft["boxes"][0]
+			if absf(float(fbx["c"][0])) < 0.25 * float(hv4[0]):
+				af_bad.append("%d:fuel_center" % k)
+		var am = csa.get("ammo_rack", {})
+		if bool(am.get("present", false)):
+			var hv5: Array = ea.get("hull", [3.0, 2.0, 6.0])
+			var abx: Dictionary = am["boxes"][0]
+			var ac: Array = abx["c"]
+			if k in [0, 8, 12, 18, 27, 29]:
+				if float(ac[1]) > 0.55 * float(hv5[1]) or absf(float(ac[2])) > 0.15 * float(hv5[2]):
+					af_bad.append("%d:carousel" % k)
+			if k == 7 and not (float(ac[0]) < 0.0 and float(ac[2]) < 0.0):
+				af_bad.append("7:leo_ammo")
+			if k == 30 and not (float(ac[1]) > 0.7 * float(hv5[1]) and float(ac[2]) > 0.05 * float(hv5[2])):
+				af_bad.append("30:m1_bustle")
+			if k in [2, 3, 4, 10, 11, 21, 22, 23, 28] and float(ac[2]) <= 0.0:
+				af_bad.append("%d:truck_rear" % k)
+	check("POS.ammo_and_fuel", af_bad.is_empty(), str(af_bad.slice(0, 8)))
+	var max_key10 := 0.0
+	var where10 := ""
+	for k in 32:
+		var e10 = ce.get(str(k), null)
+		if not (e10 is Dictionary) or bool(e10.get("heli", false)):
+			continue
+		var c10: Dictionary = e10.get("components", {})
+		for i in key.size():
+			var a10: Dictionary = c10.get(str(key[i]), {})
+			if not bool(a10.get("present", false)):
+				continue
+			for j in range(i + 1, key.size()):
+				var b10: Dictionary = c10.get(str(key[j]), {})
+				if not bool(b10.get("present", false)):
+					continue
+				for ba in a10.get("boxes", []):
+					for bb in b10.get("boxes", []):
+						var rr: float = _box_overlap_ratio_v246(ba, bb)
+						if rr > max_key10:
+							max_key10 = rr
+							where10 = "%d:%s-%s" % [k, str(key[i]), str(key[j])]
+	check("POS.key_overlap_target10", max_key10 <= 0.10, "max=%.3f @%s" % [max_key10, where10])
 	var ct: Dictionary = gate.get("crew_entries")
 	var m2a3_crew := int((ct.get("9", {}) as Dictionary).get("crew_count", -1))
 	var scud_crew := int((ct.get("26", {}) as Dictionary).get("crew_count", -1))
@@ -2457,3 +2609,335 @@ func _test_threat_v248() -> void:
 	br.free()
 	g.free()
 	_core.set("_active", false)
+
+
+# ===========================================================================
+# v2.9.0：载具分弹种（弹药）与 koh1 多行 UI 自测
+# ===========================================================================
+
+func _test_ammo_v290() -> void:
+	var api = gate.get("api")
+	var am = _core.get("_ammo")
+	check("AMMO.subsystem_ready", am != null and is_instance_valid(am), str(am))
+	if am == null:
+		return
+	# 1) 设置注册（三项 + 默认值）
+	var se = api.get_se()
+	var rs = se.get("registered_settings")
+	var mine: Array = rs.get("realism_plus", []) if rs is Dictionary else []
+	var found := {}
+	for s in mine:
+		if s is Dictionary:
+			found[str(s.get("key", ""))] = s
+	var ok_set: bool = found.has("ammo_system") and bool(found["ammo_system"].get("default", false)) == true \
+		and found.has("ammo_auto_ai") and bool(found["ammo_auto_ai"].get("default", false)) == true \
+		and found.has("ammo_auto_player") and bool(found["ammo_auto_player"].get("default", true)) == false
+	check("AMMO.settings_registered", ok_set, str(found.keys()))
+	# 2) 沿用 addon 全部弹药自测（70+ 项，并入总计数）
+	var ascr = api.load_script("ammo/ammo_selftest.gd")
+	var ares: Dictionary = {}
+	if ascr != null:
+		ares = ascr.new().call("run", am)
+	var ap := int(ares.get("pass", 0))
+	var af := int(ares.get("fail", 0))
+	pass_n += ap
+	fail_n += af
+	tlog("[AMMO] selftest pass=%d fail=%d" % [ap, af])
+	for ln in ares.get("failed", []):
+		lines.append("FAIL AMMO." + str(ln))
+		tlog("FAIL AMMO." + str(ln))
+	check("AMMO.addon_selftest_all", ap >= 100 and af == 0, "pass=%d fail=%d" % [ap, af])
+	# 3) 门控转发（crew_subsystem → ammo_subsystem）：正常、关闭回退、crew 关但弹药仍开
+	api.set_setting("crew_refinement", true)
+	api.set_setting("ammo_system", true)
+	gate.call("force_check")
+	var v = Vehicle.new()
+	v.set("kind", 29)
+	v.set("team", 0)
+	v.set("player", false)
+	check("AMMO.gate_on", bool(gate.call("ammo_is_active")) and bool(gate.call("cr_is_active")))
+	var spec: Dictionary = gate.call("ammo_fire_shell", v)
+	check("AMMO.gate_fire_shell", str(spec.get("id", "")) == "3BM60" and absf(float(spec.get("reload_s", 0.0)) - 7.0) < 0.001, str(spec))
+	gate.call("ammo_set_pending_shell", v, spec)
+	var got: Dictionary = gate.call("ammo_on_shell_launch", null, v)
+	check("AMMO.gate_shell_launch_pending", str(got.get("id", "")) == "3BM60" and absf(float(got.get("shell_armour_k", 0.0)) - 4.25) < 0.001, str(got))
+	var rt7: float = float(gate.call("ammo_reload_for", v, spec, 1.0))
+	check("AMMO.gate_auto_reload_7s", absf(rt7 - 7.0) < 0.001, str(rt7))
+	# 人工装填 + 乘员倍率：M1A2 6.5s × Realism+ 老兵系数(crew_grade=1→0.945) × cr 1.2（v2.10.0 起不再用原版 0.97）
+	var vv = Vehicle.new()
+	vv.set("kind", 30)
+	vv.set("team", 0)
+	vv.set("crew_grade", 1)
+	var mspec: Dictionary = gate.call("ammo_fire_shell", vv)
+	var rt_man: float = float(gate.call("ammo_reload_for", vv, mspec, 1.2))
+	var vet1: float = float(am.VET_RELOAD_MUL[1])
+	check("AMMO.gate_manual_reload_once", str(mspec.get("id", "")) == "M829A2" and absf(rt_man - 6.5 * vet1 * 1.2) < 0.001, "id=%s rt=%.4f" % [str(mspec.get("id", "")), rt_man])
+	# 3b) 关闭 ammo_system → 门控回退（等价 v2.8.0）
+	api.set_setting("ammo_system", false)
+	gate.call("force_check")
+	check("AMMO.gate_setting_off", not bool(gate.call("ammo_is_active")) and (gate.call("ammo_fire_shell", v) as Dictionary).is_empty())
+	api.set_setting("ammo_system", true)
+	# 3c) crew_refinement 关 / ammo_system 开 → 弹药仍注入并工作
+	api.set_setting("crew_refinement", false)
+	gate.call("force_check")
+	var am_on: bool = bool(gate.call("ammo_is_active"))
+	var cr_off: bool = not bool(gate.call("cr_is_active"))
+	var spec2: Dictionary = gate.call("ammo_fire_shell", v)
+	check("AMMO.gate_crew_off_ammo_on", cr_off and am_on and str(spec2.get("id", "")) == "3BM60", "cr_off=%s ammo=%s spec=%s" % [str(cr_off), str(am_on), str(spec2.get("id", ""))])
+	api.set_setting("crew_refinement", true)
+	gate.call("force_check")
+	check("AMMO.gate_restored", bool(gate.call("cr_is_active")) and bool(gate.call("ammo_is_active")))
+	# 4) 联机客户端只读（用独立 ammo 实例验证，不动全局）
+	var cl = am.get_script().new()
+	cl.init_runtime(am.table)
+	cl.gate_override = 1
+	cl.role_override = 2
+	var cv = Vehicle.new()
+	cv.set("kind", 29)
+	cv.set("team", 0)
+	var fr: Dictionary = cl.fire_shell(cv)
+	check("AMMO.client_readonly_fire", str(fr.get("state", "")) == "client" and cl.take_shell_spec(cv).is_empty(), str(fr))
+	v.free()
+	vv.free()
+	cv.free()
+	am.call("reset_all")
+
+
+func _harness_refined_v2100(kind: int) -> Dictionary:
+	var v = gate.get("vehicle_refined_script").new()
+	v.set("kind", kind)
+	v.set("team", 0)
+	_veh_list.append(v)
+	var c = gate.get("crew_refined_script").new()
+	v.set("crew", c)
+	c.setup(v, gate)
+	return {"v": v, "c": c}
+
+
+## v2.10.0 增补（1A）：真实载具类（vehicle_refined）上的最终装填值 / tooltip / 签名
+func _test_ammo_1a_v2100() -> void:
+	var api = gate.get("api")
+	var am = _core.get("_ammo")
+	check("AMMO1A.subsystem_ready", am != null and is_instance_valid(am), str(am))
+	if am == null:
+		return
+	api.set_setting("crew_refinement", true)
+	api.set_setting("ammo_system", true)
+	gate.call("force_check")
+	# 1) M1A2 满员新兵：reload_eff=6.5；满员最高老兵：≈5.0（WT 王牌）
+	var h = _harness_refined_v2100(30)
+	var v = h["v"]
+	var c = h["c"]
+	_tick(c, 0.2)
+	var rows0: Array = am.get_rows(v)
+	var re0: float = float((rows0[0]["rows"] as Array)[0].get("reload_eff", -1.0)) if rows0.size() == 1 else -1.0
+	check("AMMO1A.rows_recruit_6_5", absf(re0 - 6.5) < 0.01, str(re0))
+	v.set("crew_grade", 4)
+	var rows4: Array = am.get_rows(v)
+	var re4: float = float((rows4[0]["rows"] as Array)[0].get("reload_eff", -1.0)) if rows4.size() == 1 else -1.0
+	check("AMMO1A.rows_ace_5_0", absf(re4 - 5.0) < 0.05 and re4 < re0, "%.4f vs %.4f" % [re4, re0])
+	# 与装填公式一致（实际开火走 gate.ammo_reload_for(self, spec, _cr_reload_mult())）
+	var spec: Dictionary = gate.call("ammo_fire_shell", v)
+	var rt_fire: float = float(gate.call("ammo_reload_for", v, spec, v.call("_cr_reload_mult")))
+	check("AMMO1A.rows_match_fire_formula", absf(rt_fire - re4) <= 0.01, "fire=%.4f eff=%.4f" % [rt_fire, re4])
+	# 2) 缺装填手（车长+驾驶员阵亡 → 装填手补位 → 装填位空 → 乘员倍率 x2.0）：最终值变慢 ≈10.0
+	c.kill(0, Vector3.ZERO, false, false)
+	c.kill(2, Vector3.ZERO, false, false)
+	_tick(c, 2.4)
+	_tick(c, 2.5)
+	# 乘员变动会触发 vehicle.crew_skill_changed() 按炮手档案重算 crew_grade（本自测 Veterancy 关闭 → 0）；
+	# 这里重新设为最高老兵档，单独隔离“缺装填手”因素。
+	v.set("crew_grade", 4)
+	var crm: float = float(v.call("_cr_reload_mult"))
+	var rowsi: Array = am.get_rows(v)
+	var rei: float = float((rowsi[0]["rows"] as Array)[0].get("reload_eff", -1.0)) if rowsi.size() == 1 else -1.0
+	check("AMMO1A.rows_missing_loader_slower", absf(crm - 2.0) < 0.01 and absf(rei - 10.0) < 0.05 and rei > re4 + 1.0, "cr=%.3f eff=%.4f" % [crm, rei])
+	check("AMMO1A.missing_loader_differs_from_no_crew", absf(rei - re4) > 1.0, "%.4f vs %.4f" % [rei, re4])
+	am.call("reset_all")
+	# 3) 自动装填（T-90M）不受老兵/乘员影响：满员最高老兵仍 7.0
+	var h2 = _harness_refined_v2100(29)
+	var v2 = h2["v"]
+	var c2 = h2["c"]
+	_tick(c2, 0.2)
+	v2.set("crew_grade", 4)
+	var rows_a: Array = am.get_rows(v2)
+	var rea: float = float((rows_a[0]["rows"] as Array)[0].get("reload_eff", -1.0)) if rows_a.size() == 1 else -1.0
+	check("AMMO1A.auto_ace_still_7", absf(rea - 7.0) < 0.001, str(rea))
+	# 4) tooltip / 签名 / 槽位标题（真实载具行）
+	var uiscr = api.load_script("ammo/ammo_ui.gd")
+	check("AMMO1A.ui_script", uiscr != null)
+	if uiscr != null:
+		var ui = uiscr.new()
+		ui.mgr = am
+		var r0: Dictionary = (rows4[0]["rows"] as Array)[0]
+		var tip: String = ui.ammo_tooltip(str(r0.get("id", "")), str(r0.get("name", "")), str(r0.get("class", "")))
+		check("AMMO1A.ui_tooltip_live", tip == "M829A2 · M829A2 APFSDS · 弹种：APFSDS（尾翼稳定脱壳穿甲弹）", tip)
+		check("AMMO1A.ui_title_live", ui._slot_title("shell", re4) == "主炮弹种(5.0s)", ui._slot_title("shell", re4))
+		v.set("crew_grade", 0)
+		var s_new: String = ui._sig_of(v, am.get_rows(v))
+		v.set("crew_grade", 4)
+		var s_ace: String = ui._sig_of(v, am.get_rows(v))
+		check("AMMO1A.ui_sig_vet_change", s_new != s_ace, s_new + " vs " + s_ace)
+		ui.free()
+	# 5) 老兵装填平衡：人工槽位 reload_s×VET[4] 与 WT 王牌（表内 reload_ace_s）误差 ≤5%；满员最高老兵 ≥0.75×基础
+	var vm: Array = am.VET_RELOAD_MUL
+	var bal_bad: Array = []
+	var manual_n := 0
+	for k in am.veh_defs.keys():
+		var slots: Dictionary = (am.veh_defs[k] as Dictionary).get("slots", {})
+		for sn in slots.keys():
+			var sd: Dictionary = slots[sn]
+			if not bool(sd.get("supported", false)) or str(sd.get("reload_mode", "manual")) != "manual":
+				continue
+			manual_n += 1
+			var base := float(sd.get("reload_s", 0.0))
+			var ace := float(sd.get("reload_ace_s", 0.0))
+			var got := base * float(vm[4])
+			if ace <= 0.0 or absf(got - ace) / ace > 0.05 or got / base < 0.75 - 0.0001:
+				bal_bad.append("%s/%s got=%.3f ace=%.3f" % [str(k), sn, got, ace])
+	check("AMMO1A.vet_balance_manual_3", manual_n == 3 and bal_bad.is_empty(), "n=%d %s" % [manual_n, str(bal_bad)])
+	am.call("reset_all")
+
+
+class FakeKohV290 extends RefCounted:
+	var ver := "5.3.4"
+	var api := 1
+	var nf := false
+	var incap := {}
+	var triage := {}
+	var med := {}
+	func api_version() -> int:
+		return api
+	func version_string() -> String:
+		return ver
+	func is_net_full() -> bool:
+		return nf
+	func get_incapacitation(id: int) -> Dictionary:
+		var v = incap.get(id, null)
+		return (v as Dictionary).duplicate(true) if v is Dictionary else {}
+	func get_triage(id: int) -> Dictionary:
+		var v = triage.get(id, null)
+		return (v as Dictionary).duplicate(true) if v is Dictionary else {}
+	func get_medical_status(id: int) -> Dictionary:
+		var v = med.get(id, null)
+		return (v as Dictionary).duplicate(true) if v is Dictionary else {"lines": [], "warn": false}
+	func get_evac_tier(id: int) -> int:
+		var v = incap.get(id, null)
+		if v is Dictionary and (v as Dictionary).has("evac_tier"):
+			return int((v as Dictionary).get("evac_tier", 0))
+		return 0
+
+
+func _koh_rows_text(rows: Array) -> String:
+	var t := ""
+	for r in rows:
+		if r is Dictionary:
+			t += str((r as Dictionary).get("text", "")) + "\n"
+	return t
+
+
+func _test_koh_ui_v290() -> void:
+	var koh = _core.get("_koh")
+	var ui = _core.get("_inf_ui")
+	check("KOHUI.ready", koh != null and ui != null)
+	if koh == null or ui == null:
+		return
+	var fk := FakeKohV290.new()
+	var s = _rp_mk(0)
+	var sid: int = s.get_instance_id()
+	fk.incap[sid] = {"alive": true, "downed": false, "incapacitated": true, "incap": true, "mobile": false,
+		"requires_stretcher": true, "arms_lost": 1, "legs_lost": 1, "evac_tier": 2,
+		"evac_state": "stretcher_wait", "blocked": true}
+	fk.med[sid] = {"lines": ["左腿已断 · 右腿贯穿伤2 · 出血1.5", "留院治疗中 12s", "肢体质量 0.75"], "warn": false}
+	fk.triage[sid] = {"need": "surgery", "policy": "triage_v2", "tier": 2}
+	koh.set("obj_override", fk)
+	koh.set("forced_state", -1)
+	koh.call("refresh")
+	check("KOHUI.compat_state", int(koh.get("state")) == 1, str(koh.get("state")))
+	# 1) 分诊映射
+	check("KOHUI.map_basic", str(koh.call("triage_need_text", "basic")) == "战地急救/基础")
+	check("KOHUI.map_surgery", str(koh.call("triage_need_text", "surgery")) == "外科/医院")
+	check("KOHUI.map_rehab", str(koh.call("triage_need_text", "rehab")) == "康复/义肢")
+	check("KOHUI.map_new_raw", str(koh.call("triage_need_text", "dental_new")) == "dental_new")
+	check("KOHUI.evac_tier_text", str(koh.call("evac_tier_text", 0)) == "自救" and str(koh.call("evac_tier_text", 1)) == "战地急救" and str(koh.call("evac_tier_text", 2)) == "担架→帐篷" and str(koh.call("evac_tier_text", 3)) == "危重后送")
+	# 2) status_block 多行内容
+	var rows: Array = _core.call("_koh_status_rows", s)
+	var txt := _koh_rows_text(rows)
+	check("KOHUI.block_lines", rows.size() == 6 and txt.find("断肢：左腿已断 · 右腿贯穿伤2 · 出血1.5") >= 0 and txt.find("留院治疗中 12s") >= 0 and txt.find("肢体质量 0.75") >= 0, txt)
+	check("KOHUI.block_action", txt.find("行动：") >= 0 and txt.find("失能") >= 0 and txt.find("无法移动") >= 0 and txt.find("需担架") >= 0 and txt.find("断臂1") >= 0 and txt.find("断腿1") >= 0, txt)
+	check("KOHUI.block_evac", txt.find("后送：担架→帐篷") >= 0 and txt.find("stretcher_wait") >= 0 and txt.find("受阻") >= 0, txt)
+	check("KOHUI.block_triage", txt.find("分诊：外科/医院") >= 0 and txt.find("policy=triage_v2") >= 0 and txt.find("tier=2") >= 0, txt)
+	# 3) 步兵面板完整块：不重复两套“伤势”，保留接管含义，总行数 ≤ 16
+	var d: Dictionary = ui.call("status_lines", s)
+	var urows: Array = d.get("rows", [])
+	var utxt := _koh_rows_text(urows)
+	check("KOHUI.ui_first_row", urows.size() >= 8 and str((urows[0] as Dictionary).get("text", "")) == "伤势：由断肢接管", utxt)
+	check("KOHUI.ui_koh_block_shown", utxt.find("断肢：左腿已断") >= 0 and utxt.find("行动：") >= 0 and utxt.find("后送：担架→帐篷") >= 0 and utxt.find("分诊：外科/医院") >= 0, utxt)
+	check("KOHUI.ui_single_wound_section", utxt.count("伤势：") == 1 and utxt.find("流血") < 0, utxt)
+	check("KOHUI.ui_keeps_stress_vet_state", utxt.find("压力：") >= 0 and utxt.find("老兵：") >= 0 and utxt.find("状态：由断肢接管") >= 0, utxt)
+	check("KOHUI.ui_rows_within_capacity", urows.size() <= 16, str(urows.size()))
+	# 4) lines 最多 3 行 + 疾病/感染原样显示
+	fk.med[sid] = {"lines": ["感染（脓毒症风险）", "第二行原样", "第三行原样", "第四行应截断"], "warn": true}
+	fk.triage[sid] = {"need": "rehab", "policy": "p1", "tier": 1}
+	rows = _core.call("_koh_status_rows", s)
+	txt = _koh_rows_text(rows)
+	check("KOHUI.block_lines_max3", txt.find("感染（脓毒症风险）") >= 0 and txt.find("第三行原样") >= 0 and txt.find("第四行应截断") < 0, txt)
+	check("KOHUI.block_rehab_map", txt.find("分诊：康复/义肢") >= 0 and txt.find("policy=p1") >= 0, txt)
+	fk.triage[sid] = {"need": "basic", "policy": "p2", "tier": 0}
+	rows = _core.call("_koh_status_rows", s)
+	check("KOHUI.block_basic_map", _koh_rows_text(rows).find("分诊：战地急救/基础") >= 0, _koh_rows_text(rows))
+	fk.triage[sid] = {"need": "experimental_x", "policy": "p3", "tier": 3}
+	rows = _core.call("_koh_status_rows", s)
+	check("KOHUI.block_new_need_raw", _koh_rows_text(rows).find("分诊：experimental_x") >= 0, _koh_rows_text(rows))
+	# 5) 倒地状态与面板状态行
+	fk.incap[sid] = {"alive": true, "downed": true, "incapacitated": false, "mobile": false, "requires_stretcher": false, "arms_lost": 0, "legs_lost": 0, "evac_tier": 1, "evac_state": "none", "blocked": false}
+	s.set("downed", true)
+	rows = _core.call("_koh_status_rows", s)
+	txt = _koh_rows_text(rows)
+	check("KOHUI.block_downed", txt.find("行动：") >= 0 and txt.find("倒地") >= 0 and txt.find("后送：战地急救") >= 0, txt)
+	d = ui.call("status_lines", s)
+	utxt = _koh_rows_text(d.get("rows", []))
+	check("KOHUI.ui_downed_state", utxt.find("由断肢接管（倒地）") >= 0, utxt)
+	s.set("downed", false)
+	# 6) UNSUPPORTED
+	koh.set("forced_state", 2)
+	koh.call("refresh")
+	rows = _core.call("_koh_status_rows", s)
+	check("KOHUI.unsupported_block", rows.size() == 1 and str((rows[0] as Dictionary).get("text", "")).find("KOH1：已启用但接口不可识别（Realism+ 已让位物理层）") >= 0, _koh_rows_text(rows))
+	d = ui.call("status_lines", s)
+	utxt = _koh_rows_text(d.get("rows", []))
+	check("KOHUI.unsupported_ui", utxt.find("伤势：由断肢接管") >= 0 and utxt.find("KOH1：已启用但接口不可识别") >= 0, utxt)
+	# 7) 联机客户端未同步
+	koh.set("forced_state", 1)
+	koh.set("obj_override", fk)
+	koh.call("refresh")
+	koh.set("net_full", false)
+	var mp = _core.get("_mp")
+	var saved_role := -1
+	if mp != null:
+		saved_role = int(mp.get("role_override"))
+		mp.set("role_override", 2)
+	rows = _core.call("_koh_status_rows", s)
+	check("KOHUI.client_unsynced", rows.size() == 1 and str((rows[0] as Dictionary).get("text", "")) == "KOH1：未同步（以房主为准）", _koh_rows_text(rows))
+	if mp != null:
+		mp.set("role_override", saved_role)
+	# 8) ABSENT：完全不显示 koh1 行，且切换后立即不残留旧行
+	koh.set("obj_override", null)
+	koh.set("forced_state", -1)
+	koh.call("refresh")
+	check("KOHUI.absent_state", int(koh.get("state")) == 0, str(koh.get("state")))
+	rows = _core.call("_koh_status_rows", s)
+	check("KOHUI.absent_block_empty", rows.is_empty(), str(rows))
+	d = ui.call("status_lines", s)
+	utxt = _koh_rows_text(d.get("rows", []))
+	check("KOHUI.absent_ui_clean", utxt.find("KOH1") < 0 and utxt.find("断肢：") < 0 and utxt.find("由断肢接管") < 0, utxt)
+	check("KOHUI.absent_ui_wounds_row", (d.get("rows", []) as Array).size() >= 4 and str(((d.get("rows", []) as Array)[0] as Dictionary).get("text", "")).find("伤势：") == 0, utxt)
+	# 9) 保留 status_line 兼容（COMPAT 时旧单行仍可用）
+	koh.set("obj_override", fk)
+	fk.triage[sid] = {"need": "surgery", "policy": "triage_v2", "tier": 2}
+	koh.call("refresh")
+	var legacy := str(koh.call("status_line", s))
+	check("KOHUI.legacy_status_line", legacy.begins_with("KOH1：") and legacy.find("分诊:surgery") >= 0, legacy)
+	koh.set("obj_override", null)
+	koh.call("refresh")
+	_rp_free()

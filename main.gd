@@ -1,5 +1,7 @@
 extends Node
-## 拟真强化 · Realism+  v2.8.0
+## 拟真强化 · Realism+  v2.10.0
+## v2.10.0：逐车细化载具组件盒（只改组件布局数据与测试/文档，不改碰撞/穿深/伤害/HP/乘员/装甲/联机协议）——28 辆地面车全部由通用模板改为逐车 AABB 布局：按实车（或按类推断）区分动力前置/后置/中置（6 辆 MBT 与 BMP-3/BTR-80/TOS-1A/架桥/工程车/UGV 后置；M2A3/M1130/Scud/APC/卡车/皮卡/MRAP/4x4/SPG/SPAA 前置；MT-LB 中左）；炮塔旋转机构居中上半部（|x|≤0.25W、|z|≤0.25L）；炮管自炮塔前伸、炮闩在其后；弹药架区分 T 系列炮塔下轮盘低位 / Leopard 2A7V 前左 / M1A2 炮塔尾舱高位 / 卡车后部；油罐侧舱；履带与轮式行走机构左右对称分侧；关键组件重叠目标 ≤10%（实测最大 4.3%）。`component_table.json` 每车新增 `layout{type,powertrain,source,confidence,pending_verify,note}`，版本 1.1.0；新增 `NOTES-v2.10.0-组件盒布局.md` 逐车列出布局/每盒 c/s/依据/置信度/未验证项；ERA 保持无盒、直升机保持 zone map；联机协议仍为 4（仅版本号同步 2.10.0）。v2.9.0 全部功能保留。
+## v2.9.0：载具分弹种 + 断肢 UI——将弹药模块并入模组（ammo/ammo_table.json、ammo_subsystem.gd、ammo_ui.gd）：8 辆车 9 个受支持槽位（TANK 0、LEOPARD 2A7V 7、BMP-3 8 主炮+导弹、M2A3 9 导弹、T-90/T-90A 12、T-72 27、T-90M 29、M1A2 30）按弹种分配弹药池（最大余数法，池和始终等于 hull_ammo）；AI 按目标类别自动选弹（装甲→最高穿深 APFSDS/AP、轻/软→HEAT 否则 HE、步兵→HE 否则 HEAT/AP、空中→专用/高爆，无目标保持）；玩家载具默认手动（Alt+V 循环 / 左下弹药条点击切换，跳过余量 0）；装填时间按 War Thunder Wiki 基础值（白板/未加乘员等级）写入每个槽位 reload_s，人工装填再乘原版 Veteran 倍率与 Realism+ 乘员倍率（自动装填只取 reload_s），倍率只乘一次、不二次乘旧 RELOAD；联机协议 3→4：新增 KIND_AMMO(255)/SUB_AMMO_FULL(7) 房主权威弹药快照（1Hz 心跳+变化即发）与 MSG_RP t=3 客户端切弹请求（房主校验队伍归属后 host_select），客户端只读快照；新增设置 ammo_system（默认开）/ammo_auto_ai（默认开）/ammo_auto_player（默认关），关闭 ammo_system 完全等价 v2.8.0；koh1 双开时步兵面板改为多行只读状态（断肢伤势全部行/行动失能/后送/分诊中文映射，ABSENT 不显示、UNSUPPORTED/未同步给出提示），保留 status_line 兼容。不新增破片系统，不改 koh1。保留 v2.8.0 全部功能与自测。
 ## v2.8.0：性能优化（不改玩法数值/规则/协议/同步字段）——步兵空间查询由 O(N²) 改为均匀网格（cell 8m，按队分桶，圆形桶裁剪，30m 一次查询累计 8/10/12/15/30 各档与班长 8/10；处决/搜刮/战友协助同一轮网格内完成；`_rp_buddy_near` 不再在 20Hz 热路径全量扫描）；保留 `_rp_spatial_reference` 暴力参考实现用于等价测试；新增轻量计数器（`_pf_*`，默认静默）与 `--rp-perftest` 无头性能入口；载具卡 vm 补丁按签名缓存（dossier 每帧重建 vm 时仅复用缓存结果，不重建 crew/plan/harm）；`_patch_marks` 在 `_process` 中降频到 10Hz（测试直接调用不受影响）；士气更新减少临时容器分配；疼痛/休克等计时器保持 20Hz。原版左下角载具卡新增绘制层 `ui/hull_seat_overlay.gd`（作为 HullCard 子节点只画第 3/4 席及以后的乘员点，不改游戏脚本/pck，随卡片动画/几何/状态刷新，颜色样式与原版 `_seat` 一致）。保留 v2.7.0 全部功能与自测。
 ## v2.7.0：步兵全量——独立物理伤情层（KOH1_ABSENT：近似命中区域、疼痛/休克/伤口负荷、骨折、挤压伤；inf_trauma）；真实创伤可选档（inf_trauma_real，默认关：97% 头部命中即死、第 4 次关键器官命中必死、本局内不可逆属性扣除、有限感染→脓毒症→死亡链）；急救链（inf_aidchain：战友协助 +25% 自救速度、分诊标签）；小队/全队士气与恐慌链（inf_morale：公式/滞回/压力倍率/投降门槛/最后抵抗/投降连锁/同队崩溃连锁）；指挥通信（inf_command：班长阵亡失联 15 秒 discipline/patience ×0.72 到期恢复、Squad.focus 轻量聚焦）；步兵面板新增伤情/小队士气/全队士气与状态提示；原版左下角载具卡 vm 补丁（3/4 席成员组、断履/爆胎与缺员提示，联机 puppet 同步）；联机协议 2→3，KIND_INF 扩展 pain/shock/wound_load/骨折/挤压伤/器官/感染/士气/通信/最后抵抗；koh1 复核至 v5.3.4（含 v250 native profile）。老兵隐藏 XP 系统不动（不写 record.xp/grade）。
 ## v2.6.0：断肢（koh1 v5.2.3）共存与只读联动——检测三态（ABSENT/COMPAT/UNSUPPORTED，≤0.25s 轮询，支持加载顺序与运行时切换）；koh1 启用时 Realism+ 让位重叠物理层（不写 aim_spread/hit_limp/hit_limp_leg/stagger_t，不做随机部位/躯干流血/清醒自救/倒地自稳/爬行限速，清状态不覆盖 koh1 值）；只读 koh1 API 做伤情→压力（evac_tier/断肢/分诊，医疗后送停止，老兵/领导/硬核倍率照旧）与步兵面板 KOH1 行；联机协议升级到 proto 2，设置/握手加入 koh1_present/koh1_active/koh1_version/koh1_api/koh1_net_full，双方 koh1 启用状态/版本/API 不一致时拒绝或回退关闭，客户端只显示房主同步的压力。koh1 为可选外部模组，不是依赖；单机/联机数值、载具/乘员/组件/装甲/心理/老兵/搜刮/惨叫不变。
@@ -81,6 +83,9 @@ const DESCS := {
 	"crash_fix": "坠机落地 2 秒仍未判死时强制判残骸，避免卡在“正在坠落”。",
 	"crew_refinement": "内置乘员细化 + 组件独立血量：32 车 1-4 人四岗位、昏迷/受伤/死亡/换岗、入射角+分区装甲跳弹（统一单次判定）、发动机/传动/炮塔旋转/炮管/炮闩/双履带/观瞄/弹药架/油罐/ERA 独立 HP 与位置盒、殉爆延迟、底部合并面板。关闭后完全等同 v2.1.5；原版难度/联机/PvE 始终不启用。",
 	"infantry_refill": "乘员细化开启时：是否允许附近步兵自动上车补位（原版行为）。默认关闭，只允许车内乘员互相换岗。",
+	"ammo_system": "载具分弹种（v2.9.0）：8 辆车 9 个槽位按弹种分配弹药池、AI 按目标选弹、Alt+V / 左下弹药条切换；装填按 WT 基础值区分自动/人工装填。关闭后完全等同 v2.8.0（原版整弹池/常量装填）。原版难度不启用。",
+	"ammo_auto_ai": "AI 载具自动选弹（默认开）：装甲目标用最高穿深 APFSDS/AP，轻/软目标用 HEAT（无则 HE），步兵用 HE（无则 HEAT/AP），空中目标用专用/高爆；无目标保持当前弹种。关闭后 AI 按当前所选弹种开火。",
+	"ammo_auto_player": "玩家载具自动选弹（默认关）：默认由玩家用 Alt+V 或左下弹药条手动切换；开启后玩家载具也按目标自动选弹（仍可在开火前手动改选，下一发生效）。",
 }
 
 
@@ -492,6 +497,9 @@ var _sol_p := {}
 # v2.3.1 内置乘员子系统 + 真实命中事件驱动的模块联动
 var _crew = null                      # crew/crew_subsystem.gd 实例（Node，in group cr_crew_subsystem）
 var _inf_ui = null                    # infantry_ui.gd 实例（选中单个步兵时的状态面板）
+# v2.9.0 载具分弹种弹药模块
+var _ammo = null                      # ammo/ammo_subsystem.gd 实例（Node，in group rp_ammo_subsystem）
+var _ammo_ui = null                   # ammo/ammo_ui.gd 实例（左下弹药条面板）
 var _crew_pending: Array = []         # 待处理的真实命中事件队列（_hit_at / take_blast → _on_crew_hit）
 var _dbg_counts := {"crew_hits": 0, "crew_pen": 0, "crew_nonpen": 0, "module_event": 0,
 	"module_fallback": 0, "dup_suppressed": 0, "heli_event": 0, "heli_fallback": 0, "glancing_suppressed": 0}
@@ -536,10 +544,12 @@ func _mod_ready(p_api) -> void:
 	_load_custom()
 	_load_names()
 	_register_settings()
+	_start_ammo_subsystem()
 	_start_crew_subsystem()
 	_start_mp_net()
 	_start_koh_bridge()
 	_start_inf_ui()
+	_start_ammo_ui()
 	api.on("tick", _on_tick)
 	api.on("match_started", _on_match_started)
 	api.on("match_ended", _on_match_ended)
@@ -994,6 +1004,14 @@ func _cb_crew(_v) -> void:
 		_crew_pending.clear()
 
 
+## v2.9.0：弹药设置变化（ammo_system / ammo_auto_ai / ammo_auto_player）→ 立即重查门控并清理本地弹药状态
+func _cb_ammo(_v) -> void:
+	if _crew != null and is_instance_valid(_crew) and _crew.has_method("force_check"):
+		_crew.call("force_check")
+	if _ammo != null and is_instance_valid(_ammo) and _ammo.has_method("reset_all"):
+		_ammo.call("reset_all")
+
+
 func _cb_diff(v) -> void:
 	_on_difficulty_changed(String(v))
 
@@ -1210,6 +1228,22 @@ func _register_settings() -> void:
 		"description": "乘员死亡时是否允许附近步兵自动补位；默认关闭（只允许车内乘员换岗）",
 		"default": false, "callback": Callable(self, "_cb_crew"),
 	})
+	# v2.9.0：载具分弹种（弹药模块并入模组；独立于乘员细化开关）
+	api.register_setting("ammo_system", {
+		"type": "bool", "label": "载具分弹种（弹药池/选弹/装填）",
+		"description": "8 辆车 9 个槽位按弹种分配弹药池、AI 按目标自动选弹、Alt+V/左下弹药条手动切弹、按 WT 基准区分自动/人工装填。关闭后完全等同 v2.8.0。原版难度/客机只读回退。",
+		"default": true, "callback": Callable(self, "_cb_ammo"),
+	})
+	api.register_setting("ammo_auto_ai", {
+		"type": "bool", "label": "弹药：AI 按目标自动选弹",
+		"description": "装甲目标→最高穿深 APFSDS/AP；轻/软目标→HEAT（无则 HE）；步兵→HE（无则 HEAT/AP）；空中→专用/高爆；无目标保持。关闭后 AI 用当前弹种。",
+		"default": true, "callback": Callable(self, "_cb_ammo"),
+	})
+	api.register_setting("ammo_auto_player", {
+		"type": "bool", "label": "弹药：玩家载具自动选弹（默认关）",
+		"description": "默认玩家手动切弹（Alt+V / 左下弹药条）；开启后玩家载具也按目标自动选弹，仍可开火前手动改选（下一发生效）。",
+		"default": false, "callback": Callable(self, "_cb_ammo"),
+	})
 
 
 # ---------------- 难度 ----------------
@@ -1271,6 +1305,8 @@ func _on_match_started(_g) -> void:
 	_live_n = -1
 	if _crew != null and is_instance_valid(_crew) and _crew.has_method("cr_pending_shot_clear"):
 		_crew.call("cr_pending_shot_clear")
+	if _ammo != null and is_instance_valid(_ammo) and _ammo.has_method("reset_all"):
+		_ammo.call("reset_all")
 	_stats = {"blast": 0, "small": 0, "engine": 0, "lay": 0, "unstick": 0, "at": 0, "repaired": 0}
 	_apply_trench()
 	if _difficulty == CUSTOM:
@@ -1287,6 +1323,8 @@ func _on_match_ended(_g) -> void:
 	_active = false
 	_crew_pending.clear()
 	_rp_clear_all()
+	if _ammo != null and is_instance_valid(_ammo) and _ammo.has_method("reset_all"):
+		_ammo.call("reset_all")
 	if _mp != null:
 		_mp.call("on_match_ended")
 	_mp_settings.clear()
@@ -6072,7 +6110,7 @@ func _back_to_main() -> void:
 
 func _build_main_view() -> void:
 	var title := Label.new()
-	title.text = "拟真强化 · Realism+ v2.8.0"
+	title.text = "拟真强化 · Realism+ v2.10.0"
 	title.add_theme_font_size_override("font_size", 20)
 	_menu_box.add_child(title)
 	var sub := Label.new()
@@ -6576,6 +6614,50 @@ func _start_inf_ui() -> void:
 		_inf_ui.call("setup", self, api)
 
 
+# ---------------- v2.9.0 载具分弹种弹药模块 ----------------
+
+func _start_ammo_subsystem() -> void:
+	if _ammo != null and is_instance_valid(_ammo):
+		return
+	if api == null or not api.has_method("load_script"):
+		api.log_info("[ammo] 当前加载器不支持 load_script，跳过弹药模块")
+		return
+	var scr = api.load_script("ammo/ammo_subsystem.gd")
+	if scr == null:
+		api.log_warn("[ammo] 无法编译 ammo/ammo_subsystem.gd，弹药模块停用（保持 v2.8.0 行为）")
+		return
+	_ammo = scr.new()
+	if _ammo == null:
+		api.log_warn("[ammo] 无法实例化 ammo/ammo_subsystem.gd")
+		return
+	_ammo.name = "AmmoSubsystem"
+	add_child(_ammo)
+	if _ammo.has_method("setup"):
+		_ammo.call("setup", self, api)
+
+
+func _start_ammo_ui() -> void:
+	if _ammo_ui != null and is_instance_valid(_ammo_ui):
+		return
+	if _ammo == null or api == null or not api.has_method("load_script"):
+		return
+	var scr = api.load_script("ammo/ammo_ui.gd")
+	if scr == null:
+		api.log_warn("[ammo] 无法编译 ammo/ammo_ui.gd，左下弹药条不可用（弹种逻辑不受影响）")
+		return
+	_ammo_ui = scr.new()
+	if _ammo_ui == null:
+		return
+	_ammo_ui.name = "AmmoUI"
+	add_child(_ammo_ui)
+	if _ammo_ui.has_method("setup"):
+		_ammo_ui.call("setup", self, api, _ammo)
+
+
+func realism_ammo_subsystem():
+	return _ammo
+
+
 func realism_inf_status_lines(s) -> Array:
 	if _inf_ui != null and is_instance_valid(_inf_ui) and _inf_ui.has_method("status_lines"):
 		var d = _inf_ui.call("status_lines", s)
@@ -6633,6 +6715,7 @@ const MP_SYNC_KEYS := [
 	"inf_blast", "parts_heli", "parts_inf", "crash_fix", "crew_refinement",
 	"infantry_refill", "inf_selfaid", "inf_psych", "inf_veteran", "inf_scavenge",
 	"inf_scream", "inf_trauma", "inf_trauma_real", "inf_aidchain", "inf_morale", "inf_command",
+	"ammo_system", "ammo_auto_ai", "ammo_auto_player",
 ]
 const MP_DEFAULTS := {
 	"lethal_blast": true, "lethal_small": false, "trench_damage": false, "trench_aim": true,
@@ -6644,6 +6727,7 @@ const MP_DEFAULTS := {
 	"infantry_refill": false, "inf_selfaid": true, "inf_psych": true, "inf_veteran": true,
 	"inf_scavenge": true, "inf_scream": true, "inf_trauma": true, "inf_trauma_real": false,
 	"inf_aidchain": true, "inf_morale": true, "inf_command": true,
+	"ammo_system": true, "ammo_auto_ai": true, "ammo_auto_player": false,
 }
 
 
@@ -6784,6 +6868,20 @@ func _koh_status_line(s) -> String:
 	return str(_koh.call("status_line", s))
 
 
+## v2.9.0：koh1 多行只读状态（[{text, color?}]）；ABSENT 返回 []；兼容旧版 koh1_bridge 回退单行
+func _koh_status_rows(s) -> Array:
+	if _koh == null:
+		return []
+	var r = _koh.call("status_block", s)
+	if r is Array:
+		return r
+	if r is Dictionary:
+		var rows = (r as Dictionary).get("rows", [])
+		if rows is Array:
+			return rows
+	return []
+
+
 func _start_mp_net() -> void:
 	if _mp != null:
 		return
@@ -6874,6 +6972,8 @@ func _mp_clear_mirror() -> void:
 		if _difficulty != CUSTOM and not PRESETS.has(_difficulty):
 			_difficulty = "平衡"
 		_apply_trench()
+	if _ammo != null and is_instance_valid(_ammo) and _ammo.has_method("reset_all"):
+		_ammo.call("reset_all")
 	_mp_force_gate()
 
 
@@ -7089,6 +7189,44 @@ func _mp_apply_crew_obj(v, d: Dictionary) -> void:
 	var c = v.get("crew")
 	if c != null and is_instance_valid(c) and c.has_method("cr_net_apply"):
 		c.call("cr_net_apply", d)
+
+
+## v2.9.0：联机客户端应用房主弹药快照（只读显示/写回剩余装填时间；不本地扣弹、不本地自动选弹）
+func _mp_apply_ammo(net_id: int, d: Dictionary, full: bool = false) -> void:
+	if _ammo == null or not is_instance_valid(_ammo) or d.is_empty():
+		return
+	var ng = _mp_net_game()
+	if ng == null:
+		return
+	var o = ng.obj(net_id)
+	if o == null or not is_instance_valid(o):
+		return
+	_ammo.call("net_apply_vehicle", o, d, full)
+
+
+## v2.9.0：联机客户端向房主发送切弹请求（MSG_RP t=3：u32 net_id, u16 slot, u16 ammo_index）
+func _mp_ammo_request(v, slot_name: String, idx: int) -> bool:
+	if not _mp_is_client() or v == null or not is_instance_valid(v):
+		return false
+	var nid: int = 0
+	var ng = _mp_net_game()
+	if ng != null:
+		nid = int(ng.id_of(v))
+	if nid <= 0:
+		return false
+	var s = Net.session
+	if s == null:
+		return false
+	var slot_id := 0 if slot_name == "shell" else 1
+	var b = Net.packet(29)
+	b.put_u8(3)
+	b.put_u32(nid & 0xFFFFFFFF)
+	b.put_u16(slot_id & 0xFFFF)
+	b.put_u16(maxi(idx, 0) & 0xFFFF)
+	s.send(b, 1)
+	if api != null and api.has_method("log_info"):
+		api.log_info("[ammo][mp] 客户端请求切弹 net_id=%d slot=%d idx=%d（等待房主快照）" % [nid, slot_id, idx])
+	return true
 
 
 ## 联机客户端：应用房主同步的步兵 RP 状态（写入 _rp/_sol_p，供步兵状态面板显示）

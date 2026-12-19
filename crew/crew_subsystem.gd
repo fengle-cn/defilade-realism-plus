@@ -9,7 +9,7 @@ extends Node
 #       难度非“原版”、Realism+ 设置 crew_refinement=true）；联机/未知版本/原版难度/关闭时完全退回原版行为。
 # 旧独立模组冲突：若 mods/crew_refinement 仍存在则自动停用本子系统并记录警告，避免两套乘员逻辑同时注入。
 
-const MOD_VERSION := "2.8.0"
+const MOD_VERSION := "2.10.0"
 const CREW_SRC_VERSION := "1.0.1"
 const EXPECTED_GAME_VERSION := "0.1.250"   # 最近完整自测版本；运行时接受同 major.minor 的构建
 const EXPECTED_ENGINE := "4.7.1"
@@ -44,6 +44,8 @@ var active := false
 var reason := "init"
 # v2.5.0：联机客户端 puppet 模式——只注入乘员脚本用于显示/查询房主同步状态，不执行任何结算
 var puppet_active := false
+# v2.9.0：弹药子系统注入门控（独立于 crew_refinement；仅单机/联机房主启用，客户端只读快照不注入）
+var ammo_active := false
 var mp_role := 0
 var mp_client_on := false
 var mp_host_on := false
@@ -146,7 +148,8 @@ func _on_setting_changed(arg) -> void:
 	if mid != "" and mid != "realism_plus":
 		return
 	var k := String(d.get("key", ""))
-	if k == "crew_refinement" or k == "infantry_refill" or k == "difficulty":
+	if k == "crew_refinement" or k == "infantry_refill" or k == "difficulty" \
+	or k == "ammo_system" or k == "ammo_auto_ai" or k == "ammo_auto_player":
 		force_check()
 
 
@@ -166,6 +169,85 @@ func cr_is_active() -> bool:
 ## v2.5.0：联机客户端 puppet 模式（只显示房主同步的乘员状态）
 func cr_is_puppet() -> bool:
 	return puppet_active
+
+
+## v2.9.0：弹药注入门控（crew_refinement 关闭时仍可单独启用弹药）
+func ammo_is_active() -> bool:
+	return ammo_active
+
+
+func _ammo_node():
+	if host_node != null and is_instance_valid(host_node):
+		var a = host_node.get("_ammo")
+		if a != null and is_instance_valid(a):
+			return a
+	return null
+
+
+## v2.9.0：供 inject/*.gd 转发的弹药钩子（房主/单机；客户端 ammo_active=false 直接回空）
+func ammo_fire_shell(v) -> Dictionary:
+	if not ammo_active:
+		return {}
+	var a = _ammo_node()
+	if a == null or not a.has_method("fire_shell"):
+		return {}
+	var r = a.call("fire_shell", v)
+	return r if r is Dictionary else {}
+
+
+func ammo_fire_tow(v) -> Dictionary:
+	if not ammo_active:
+		return {}
+	var a = _ammo_node()
+	if a == null or not a.has_method("fire_tow"):
+		return {}
+	var r = a.call("fire_tow", v)
+	return r if r is Dictionary else {}
+
+
+func ammo_set_pending_shell(v, spec: Dictionary) -> void:
+	if not ammo_active:
+		return
+	var a = _ammo_node()
+	if a != null and a.has_method("set_pending_shell"):
+		a.call("set_pending_shell", v, spec)
+
+
+func ammo_set_pending_tow(v, spec: Dictionary) -> void:
+	if not ammo_active:
+		return
+	var a = _ammo_node()
+	if a != null and a.has_method("set_pending_tow"):
+		a.call("set_pending_tow", v, spec)
+
+
+func ammo_reload_for(v, spec: Dictionary, cr_mult: float) -> float:
+	if not ammo_active:
+		return -1.0
+	var a = _ammo_node()
+	if a == null or not a.has_method("reload_for"):
+		return -1.0
+	return float(a.call("reload_for", v, spec, cr_mult))
+
+
+func ammo_on_shell_launch(shell, by) -> Dictionary:
+	if not ammo_active:
+		return {}
+	var a = _ammo_node()
+	if a == null or not a.has_method("on_shell_launch"):
+		return {}
+	var r = a.call("on_shell_launch", shell, by)
+	return r if r is Dictionary else {}
+
+
+func ammo_on_rocket_launch(rocket, by) -> Dictionary:
+	if not ammo_active:
+		return {}
+	var a = _ammo_node()
+	if a == null or not a.has_method("on_rocket_launch"):
+		return {}
+	var r = a.call("on_rocket_launch", rocket, by)
+	return r if r is Dictionary else {}
 
 
 ## 设置读取：联机客户端返回房主快照，其余返回本端 SE 设置
@@ -351,6 +433,7 @@ func _check_gate(initial := false) -> void:
 			api.log_warn("[crew-gate] untested game build=%s (last tested=%s); accepting same major.minor" % [vver, EXPECTED_GAME_VERSION])
 	enabled_cfg = bool(_cfg("crew_refinement", true))
 	infantry_refill_cfg = bool(_cfg("infantry_refill", false))
+	var ammo_cfg := bool(_cfg("ammo_system", true))
 	var diff_now := str(_cfg("difficulty", "平衡"))
 	var vanilla_diff: bool = diff_now == "原版"
 	var se = api.get_se() if api.has_method("get_se") else null
@@ -372,6 +455,8 @@ func _check_gate(initial := false) -> void:
 	var online_full_ok: bool = not online_mp or (mp_role == 1 and mp_host_on)
 	var want := enabled_cfg and engine_ok and version_ok and sp_single and online_full_ok and not solo_split and not legacy_present and not vanilla_diff
 	var want_puppet := enabled_cfg and engine_ok and version_ok and online_mp and mp_role == 2 and mp_client_on and not solo_split and not legacy_present and not vanilla_diff
+	# v2.9.0：弹药独立门控——不依赖 crew_refinement 与 legacy 乘员冲突保护；联机客户端不注入（只读快照）
+	var want_ammo := ammo_cfg and engine_ok and version_ok and sp_single and online_full_ok and not solo_split and not vanilla_diff
 	var why := "ok"
 	if legacy_present:
 		why = "legacy_crew_mod_present"
@@ -396,31 +481,39 @@ func _check_gate(initial := false) -> void:
 	if want_puppet and not inject_ok:
 		if not _compile_inject():
 			want_puppet = false
+	if want_ammo and not inject_ok:
+		if not _compile_inject():
+			want_ammo = false
+			if want:
+				want = false
+				why = "inject_compile_failed"
 	if want_puppet:
 		why = "mp_client_puppet"
-	if want != active or want_puppet != puppet_active or why != reason or initial:
+	if want != active or want_puppet != puppet_active or want_ammo != ammo_active or why != reason or initial:
 		var was_puppet: bool = puppet_active
+		var was_ammo: bool = ammo_active
 		active = want
 		puppet_active = want_puppet
+		ammo_active = want_ammo
 		reason = why
-		api.log_info("[crew-gate] active=%s puppet=%s reason=%s engine=%s build=%s online_mp=%s mp_role=%d solo_split=%s single_process_sp=%s crew_setting=%s legacy=%s difficulty=%s" % [
-			str(active), str(puppet_active), reason, engine_string, game_version, str(online_mp), mp_role, str(solo_split), str(sp_single), str(enabled_cfg), str(legacy_present), diff_now])
-		if active or (puppet_active and not was_puppet):
+		api.log_info("[crew-gate] active=%s puppet=%s ammo=%s reason=%s engine=%s build=%s online_mp=%s mp_role=%d solo_split=%s single_process_sp=%s crew_setting=%s ammo_setting=%s legacy=%s difficulty=%s" % [
+			str(active), str(puppet_active), str(ammo_active), reason, engine_string, game_version, str(online_mp), mp_role, str(solo_split), str(sp_single), str(enabled_cfg), str(ammo_cfg), str(legacy_present), diff_now])
+		if active or ammo_active or (puppet_active and not was_puppet) or (was_ammo and not ammo_active and not active):
 			_scan_existing()
 
 
 func _on_node_added(node: Node) -> void:
-	if (not active and not puppet_active) or node == null or not is_instance_valid(node):
+	if (not active and not puppet_active and not ammo_active) or node == null or not is_instance_valid(node):
 		return
 	_inject_node(node)
 
 func _inject_node(node: Node) -> bool:
-	if (not active and not puppet_active) or node == null or not is_instance_valid(node):
+	if (not active and not puppet_active and not ammo_active) or node == null or not is_instance_valid(node):
 		return false
 	var s = node.get_script()
 	if s == null:
 		return false
-	if orig_crew_script != null and s == orig_crew_script and crew_refined_script != null:
+	if (active or puppet_active) and orig_crew_script != null and s == orig_crew_script and crew_refined_script != null:
 		node.set_script(crew_refined_script)
 		if puppet_active and not active:
 			# v2.5.0 联机客户端：给已存在的乘员节点重新按 puppet 模式初始化（不生成真实乘员）
@@ -430,7 +523,7 @@ func _inject_node(node: Node) -> bool:
 				node.call("cr_net_puppet_setup", par if par is Vehicle else null, gm)
 		injected["crew"] += 1
 		return true
-	if not active:
+	if not active and not ammo_active:
 		return false
 	if orig_shell_script != null and s == orig_shell_script and shell_refined_script != null:
 		node.set_script(shell_refined_script)

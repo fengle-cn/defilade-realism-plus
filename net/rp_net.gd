@@ -1,5 +1,5 @@
 extends RefCounted
-## Realism+ v2.7.0 联机适配 · 会话管理器（协议 3：KIND_INF 扩展 + 新增步兵设置同步）
+## Realism+ v2.9.0 联机适配 · 会话管理器（协议 4：弹药分弹种 KIND_AMMO/SUB_AMMO_FULL + 切弹请求 MSG_RP t=3）
 ## 职责：
 ##  1) 识别联机角色（房主 / 客户端）并挂接 NetPart 与自定义控制消息（Net.Msg 29）；
 ##  2) 版本 + 协议握手：房主下发 HELLO（含设置快照），客户端校验后回 ACK/NACK；
@@ -9,21 +9,25 @@ extends RefCounted
 ##     catch-up 进行中只受 CATCHUP_HARD_CAP_S 绝对上限约束；读不到 catch-up 状态时按 LIVE_HARD_TIMEOUT_S 保守等待；
 ##     任何时刻已收到 ACK 的客户端都不会被后续计时误拒。
 ##  3) 房主收集 Realism+ 状态交给 NetPart 发送；客户端收到后写回 main.gd 的显示/状态镜像；
-##  4) 设置变更由房主广播（客户端 F8 只读）。
+##  4) 设置变更由房主广播（客户端 F8 只读）；
+##  5) v2.9.0：房主权威弹药池/选弹/装填快照（KIND_AMMO 255 + SUB_AMMO_FULL）；客户端切弹只发请求
+##     （MSG_RP t=3，u32 net_id + u16 slot + u16 ammo_index），房主校验队伍归属与拥有/可指挥后 host_select。
 ## 纯逻辑判定放在 rp_protocol.gd，可被无头单测直接调用。
 
 const KIND_SETTINGS := 251
 const KIND_VEH := 252
 const KIND_CREW := 253
 const KIND_INF := 254
+const KIND_AMMO := 255
 const EV_RP := 252
 const SUB_HELLO := 1
 const SUB_SETTINGS := 2
 const SUB_DISABLE := 3
+const SUB_AMMO_FULL := 7
 const MSG_RP := 29
 
-const PROTO := 3
-const MOD_VERSION := "2.8.0"
+const PROTO := 4
+const MOD_VERSION := "2.10.0"
 const HELLO_GRACE_S := 6.0
 const LIVE_HARD_TIMEOUT_S := 30.0
 const CATCHUP_HARD_CAP_S := 120.0
@@ -40,6 +44,8 @@ var _att_t := 0.0
 var _now := 0.0
 # 仅无头单测注入用：替代 Net.session（需提供 clients 字典与可选 _reject 方法）；正式运行保持 null
 var _session_override = null
+# 仅无头单测注入用：替代 NetGame.obj(net_id) 查询（net_id -> 对象）；正式运行保持空
+var _obj_override: Dictionary = {}
 
 # 0 未启用 / 1 客户端等待握手 / 2 客户端已启用 / 3 客户端已停用（不匹配或房主关闭）
 var _state := 0
@@ -54,7 +60,8 @@ var _host_clients := {}
 
 # 测试/诊断
 var stats := {"hello_tx": 0, "ack_tx": 0, "ack_rx": 0, "reject": 0, "disable_tx": 0,
-	"veh_rx": 0, "crew_rx": 0, "inf_rx": 0, "settings_tx": 0, "settings_rx": 0}
+	"veh_rx": 0, "crew_rx": 0, "inf_rx": 0, "ammo_rx": 0, "ammo_req": 0, "ammo_accept": 0,
+	"ammo_reject": 0, "settings_tx": 0, "settings_rx": 0}
 
 
 func setup(p_host, p_api) -> void:
@@ -131,7 +138,7 @@ func ensure_attached() -> void:
 		if km is Dictionary:
 			for k in part.kinds():
 				(km as Dictionary)[int(k)] = part
-		_log_info("NetPart 已挂接（kind 251-254, event 252）")
+		_log_info("NetPart 已挂接（kind 251-255, event 252）")
 	var s = Net.session
 	if s != null:
 		var h = s.handlers.get(MSG_RP, Callable())
@@ -405,6 +412,82 @@ func _on_msg(from: int, b: StreamPeerBuffer) -> void:
 	elif t == 2:
 		var why := b.get_utf8_string()
 		_reject_client(from, "客户端拒绝 Realism+ 握手：%s" % why)
+	elif t == 3:
+		# v2.9.0：客户端切弹请求（u32 net_id, u16 slot, u16 ammo_index）；仅房主处理，房主权威校验并结算
+		_handle_ammo_request(from, b)
+
+
+## 客户端所在队伍（房主视角）：优先 Net.session 的 peer→team 映射（team_of Callable 或 clients[id].team）；
+## 读不到时按 host_versus 默认映射（房主 0，其余 1）。
+func _peer_team(from: int) -> int:
+	var s = _session()
+	if s != null:
+		var tm = s.get("team_of")
+		if tm is Callable and (tm as Callable).is_valid():
+			var r = (tm as Callable).call(from)
+			if r is int or r is float:
+				return int(r)
+		var cl = s.get("clients")
+		if cl is Dictionary and (cl as Dictionary).has(from):
+			var c = (cl as Dictionary)[from]
+			if c is Dictionary and (c as Dictionary).get("team", null) != null:
+				return int((c as Dictionary)["team"])
+		var hv = s.get("host_versus")
+		if hv is bool and bool(hv):
+			return 1 if from != 1 else 0
+	return 0
+
+
+func _resolve_net_obj(net_id: int):
+	if not _obj_override.is_empty():
+		return _obj_override.get(net_id, null)
+	var ng2 = _net_game()
+	if ng2 != null and ng2.has_method("obj"):
+		return ng2.call("obj", net_id)
+	return null
+
+
+func _handle_ammo_request(from: int, b: StreamPeerBuffer) -> void:
+	if b.get_available_bytes() < 8:
+		stats["ammo_reject"] = int(stats.get("ammo_reject", 0)) + 1
+		_log_warn("[ammo] 客户端 %d 切弹请求载荷不足，拒绝" % from)
+		return
+	var net_id := b.get_u32()
+	var slot := b.get_u16()
+	var aidx := b.get_u16()
+	stats["ammo_req"] = int(stats.get("ammo_req", 0)) + 1
+	var ammo = host_node.get("_ammo") if host_node != null and is_instance_valid(host_node) else null
+	var v = _resolve_net_obj(net_id)
+	var why := ""
+	if ammo == null or not is_instance_valid(ammo):
+		why = "弹药子系统不可用"
+	elif v == null or not is_instance_valid(v):
+		why = "未知载具 net_id=%d" % net_id
+	elif bool(v.get("dead")):
+		why = "载具已毁"
+	elif slot != 0 and slot != 1:
+		why = "非法槽位 %d" % slot
+	else:
+		var pteam := _peer_team(from)
+		var vteam_v = v.get("team")
+		if vteam_v == null:
+			why = "非载具对象"
+		elif int(vteam_v) != pteam:
+			why = "队伍不匹配（客户端队伍 %d，载具队伍 %d）" % [pteam, int(vteam_v)]
+	if why != "":
+		stats["ammo_reject"] = int(stats.get("ammo_reject", 0)) + 1
+		_log_warn("[ammo] 拒绝客户端 %d 切弹请求 net_id=%d slot=%d idx=%d：%s（保持旧状态）" % [
+			from, net_id, slot, aidx, why])
+		return
+	var slot_name := "shell" if slot == 0 else "tow"
+	var accepted: bool = bool(ammo.call("host_select", v, slot_name, int(aidx)))
+	if accepted:
+		stats["ammo_accept"] = int(stats.get("ammo_accept", 0)) + 1
+		_log_info("[ammo] 接受客户端 %d 切弹请求 net_id=%d slot=%s idx=%d" % [from, net_id, slot_name, aidx])
+	else:
+		stats["ammo_reject"] = int(stats.get("ammo_reject", 0)) + 1
+		_log_warn("[ammo] 拒绝客户端 %d 切弹请求 net_id=%d slot=%s idx=%d：弹种不可选或弹种为空（保持旧状态）" % [
+			from, net_id, slot_name, aidx])
 
 
 # ---------------------------------------------------------------------------
@@ -548,6 +631,13 @@ func mp_client_inf(id: int, d: Dictionary, _full: bool = false) -> void:
 	stats["inf_rx"] = int(stats.get("inf_rx", 0)) + 1
 	if host_node != null:
 		host_node.call("_mp_apply_inf", id, d)
+
+
+## v2.9.0：客户端收到房主弹药快照（只读显示/写回剩余装填时间，不本地扣弹/不本地自动选弹）
+func mp_client_ammo(id: int, d: Dictionary, full: bool = false) -> void:
+	stats["ammo_rx"] = int(stats.get("ammo_rx", 0)) + 1
+	if host_node != null and is_instance_valid(host_node) and host_node.has_method("_mp_apply_ammo"):
+		host_node.call("_mp_apply_ammo", id, d, full)
 
 
 # ---------------------------------------------------------------------------
@@ -720,4 +810,33 @@ func mp_collect_inf() -> Array:
 				for ek in (ex as Dictionary).keys():
 					rec[ek] = (ex as Dictionary)[ek]
 		out.append([id, rec])
+	return out
+
+
+## v2.9.0：房主收集每个受支持载具的弹药快照 [net_id, {slots, sig}]（KIND_AMMO / SUB_AMMO_FULL）
+func mp_collect_ammo() -> Array:
+	var out: Array = []
+	if not mp_host_active() or ng == null:
+		return out
+	if host_node == null or not is_instance_valid(host_node):
+		return out
+	var ammo = host_node.get("_ammo")
+	if ammo == null or not is_instance_valid(ammo):
+		return out
+	var g = _game()
+	if g == null:
+		return out
+	var arr = g.get("vehicles")
+	if not (arr is Array):
+		return out
+	for v in arr:
+		if v == null or not is_instance_valid(v):
+			continue
+		var d = ammo.call("net_vehicle_snapshot", v)
+		if not (d is Dictionary) or (d as Dictionary).is_empty():
+			continue
+		var id: int = int(ng.id_of(v))
+		if id <= 0:
+			continue
+		out.append([id, d])
 	return out

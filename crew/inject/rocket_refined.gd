@@ -2,6 +2,10 @@ extends "res://scripts/weapons/rocket.gd"
 
 # crew_refinement · T4 火箭弹(RPG)跳弹重写（运行时子类，单机门控）
 # Rocket 弹头按 HEAT 处理：不做入射角必跳，穿深不足时给较低跳弹率；不再调用 hull.ricochet_chance。
+# v2.9.0：接入弹药子系统（ammo_subsystem.gd）：按当前导弹/火箭弹种写入 armour 与 _cr_proj_kind；
+#         弹池全空时由 ammo_on_rocket_launch 返回 block 不发射；保留跳弹判定与 net_cosmetic。
+
+var _cr_proj_kind := "HEAT"
 
 func _cr_gate_node():
 	var t := Engine.get_main_loop() as SceneTree
@@ -28,12 +32,26 @@ func _deflect(hit: Dictionary) -> bool:
 	var incoming: = _vel.normalized()
 	# v2.3.0：统一单次判定（HEAT：穿深不足/极大入射角一律不穿透，不再二次随机）
 	var res: Dictionary = gate.call("cr_resolve_shot", hull, hit.position, hit.normal, incoming,
-		armour, "HEAT")
+		armour, str(_cr_proj_kind))
 	if not bool(res.get("ricochet", false)):
 		gate.call("cr_store_shot", hull, res)
 		return false
 	_cr_bounce(hit, hull, incoming)
 	return true
+
+# v2.9.0：接入弹药子系统（TOW/炮射导弹/受限火箭）。不改变原版 launch 行为（跳弹、net_cosmetic 等由 super 处理）。
+func launch(g: Node, by: Node, in_team: int, from: Vector3, dir: Vector3, expect := 0.0) -> void:
+	var gate = _cr_gate_node()
+	if gate != null and bool(gate.call("ammo_is_active")):
+		var spec = gate.call("ammo_on_rocket_launch", self, by)
+		if spec is Dictionary:
+			if bool(spec.get("block", false)):
+				return
+			if str(spec.get("state", "")) == "ok":
+				if spec.get("rocket_armour", null) != null:
+					armour = float(spec.get("rocket_armour", armour))
+				_cr_proj_kind = str(spec.get("proj_kind", "HEAT"))
+	super.launch(g, by, in_team, from, dir, expect)
 
 # 复刻原版 Rocket._deflect 命中后的跳弹表现（数值用字面量）
 func _cr_bounce(hit: Dictionary, hull: Vehicle, incoming: Vector3) -> void:

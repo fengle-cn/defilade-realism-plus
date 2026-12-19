@@ -16,6 +16,7 @@ class FakeMgr extends RefCounted:
 	var veh: Array = []
 	var crew: Array = []
 	var inf: Array = []
+	var ammo: Array = []
 	var settings: Dictionary = {}
 	var host_active := true
 	var got: Array = []
@@ -38,6 +39,9 @@ class FakeMgr extends RefCounted:
 	func mp_collect_inf() -> Array:
 		return inf
 
+	func mp_collect_ammo() -> Array:
+		return ammo
+
 	func mp_client_veh(id: int, d: Dictionary, full: bool = false) -> void:
 		got.append(["veh", id, d, full])
 
@@ -46,6 +50,9 @@ class FakeMgr extends RefCounted:
 
 	func mp_client_inf(id: int, d: Dictionary, full: bool = false) -> void:
 		got.append(["inf", id, d, full])
+
+	func mp_client_ammo(id: int, d: Dictionary, full: bool = false) -> void:
+		got.append(["ammo", id, d, full])
 
 	func mp_client_settings(sd: Dictionary) -> void:
 		set_got.append(sd)
@@ -66,6 +73,8 @@ class FakeHost extends RefCounted:
 	var settings_v: Dictionary = {"difficulty": "平衡", "armor_scale": 1.6}
 	var koh_info: Dictionary = {"koh1_present": false, "koh1_active": false, "koh1_version": "", "koh1_api": 0, "koh1_net_full": false}
 	var mp_client := false
+	var _ammo = null
+	var ammo_applied: Array = []
 
 	func realism_mp_local_hash() -> int:
 		return hash_v
@@ -90,6 +99,23 @@ class FakeHost extends RefCounted:
 
 	func _mp_force_gate() -> void:
 		gate_calls += 1
+
+	func _mp_apply_ammo(id: int, d: Dictionary, full: bool = false) -> void:
+		ammo_applied.append([id, d, full])
+
+
+class FakeAmmoNet extends RefCounted:
+	var accept := true
+	var calls: Array = []
+	func host_select(v, slot_name: String, idx: int) -> bool:
+		calls.append([v, slot_name, idx])
+		return accept
+
+
+class FakeVehNet extends RefCounted:
+	var dead := false
+	var team := 0
+	var kind := 29
 
 
 class FakeSession extends RefCounted:
@@ -252,7 +278,7 @@ func _roundtrip(scr: GDScript, method_pack: String, method_unpack: String, d: Di
 	return out
 
 
-func _ack_buf(ver: String, proto_v: int = 3, hash_v: int = 4242, ok: int = 1) -> StreamPeerBuffer:
+func _ack_buf(ver: String, proto_v: int = 4, hash_v: int = 4242, ok: int = 1) -> StreamPeerBuffer:
 	var b := StreamPeerBuffer.new()
 	b.put_u8(1)
 	b.put_u16(proto_v)
@@ -264,7 +290,7 @@ func _ack_buf(ver: String, proto_v: int = 3, hash_v: int = 4242, ok: int = 1) ->
 
 
 ## v2.6.0：带 koh1 字段的 ACK（协议 2 格式）
-func _ack_buf_koh(ver: String, koh: Dictionary, proto_v: int = 3, hash_v: int = 4242, ok: int = 1) -> StreamPeerBuffer:
+func _ack_buf_koh(ver: String, koh: Dictionary, proto_v: int = 4, hash_v: int = 4242, ok: int = 1) -> StreamPeerBuffer:
 	var b := StreamPeerBuffer.new()
 	b.put_u8(1)
 	b.put_u16(proto_v)
@@ -309,9 +335,26 @@ func _sample_inf() -> Dictionary:
 
 func _sample_settings() -> Dictionary:
 	var d := {"difficulty": "平衡", "armor_scale": 1.6, "lethal_blast": true,
+		"ammo_system": true, "ammo_auto_ai": true, "ammo_auto_player": false,
 		"custom": {"veh": {"12": 1.05}, "inf": {"0": 1.0}}}
-	return {"proto": 3, "version": "2.8.0", "seq": 7, "rp_on": true,
-		"hash": int(proto.call("settings_hash", d)), "json": JSON.stringify(d)}
+	var hh := int(proto.call("settings_hash", d))
+	# 与 pack_settings(u32)/unpack_settings 一致：>2^31 时按有符号 32 位表示
+	if hh >= 0x80000000:
+		hh -= 0x100000000
+	return {"proto": 4, "version": "2.10.0", "seq": 7, "rp_on": true,
+		"hash": hh, "json": JSON.stringify(d)}
+
+
+## v2.9.0：KIND_AMMO 样例（2 槽：shell + tow；多弹种条目）；v2.10.0 增补 reload_eff（房主权威最终装填值）
+func _sample_ammo() -> Dictionary:
+	return {"slots": [
+			{"slot": 0, "selected": 1, "entries": [[0, 9, 10], [1, 4, 4], [2, 3, 4], [3, 6, 6]],
+				"reload_eff": [6.0, 5.0, 7.0, 9.0],
+				"reload_t": 3.5, "tow_t": 0.0, "shots": 1, "ver": 2, "flags": 3},
+			{"slot": 1, "selected": 0, "entries": [[0, 3, 4]],
+				"reload_eff": [10.0],
+				"reload_t": 0.0, "tow_t": 4.0, "shots": 1, "ver": 1, "flags": 0}],
+		"sig": "ammo-sig-1"}
 
 
 func run(p_host) -> void:
@@ -337,6 +380,7 @@ func run(p_host) -> void:
 	_test_koh1()
 	_test_mp_koh1()
 	_test_inf_full()
+	_test_ammo_net()
 	_test_perf()
 	_finish()
 
@@ -396,7 +440,7 @@ func _test_codec() -> void:
 
 	var sd := _sample_settings()
 	var s := _roundtrip(codec, "pack_settings", "unpack_settings", sd)
-	_check("CODEC.settings_roundtrip", int(s.get("proto", 0)) == 3 and str(s.get("version", "")) == "2.8.0"
+	_check("CODEC.settings_roundtrip", int(s.get("proto", 0)) == 4 and str(s.get("version", "")) == "2.10.0"
 		and int(s.get("seq", 0)) == 7 and bool(s.get("rp_on", false)) and int(s.get("hash", 0)) == int(sd["hash"])
 		and str(s.get("json", "")) == str(sd["json"]) and int(s.get("_left", -1)) == 0,
 		"hash=%s/%s json_len=%d" % [str(s.get("hash")), str(sd["hash"]), str(s.get("json", "")).length()])
@@ -440,20 +484,32 @@ func _test_protocol() -> void:
 	_check("PROTO.hash_order_stable", int(proto.call("settings_hash", a)) == int(proto.call("settings_hash", b)))
 	_check("PROTO.hash_value_sensitive", int(proto.call("settings_hash", a)) != int(proto.call("settings_hash", c)))
 	var h := int(proto.call("settings_hash", a))
-	var ok1: Dictionary = proto.call("client_check_hello", 3, "2.8.0", 3, "2.8.0", h, h)
+	var ok1: Dictionary = proto.call("client_check_hello", 4, "2.10.0", 4, "2.10.0", h, h)
 	_check("PROTO.hello_ok", bool(ok1.get("ok", false)) and bool(ok1.get("settings_ok", false)))
-	var ok2: Dictionary = proto.call("client_check_hello", 3, "2.8.0", 1, "2.8.0", h, h)
+	var ok2: Dictionary = proto.call("client_check_hello", 4, "2.10.0", 1, "2.10.0", h, h)
 	_check("PROTO.hello_proto_mismatch", not bool(ok2.get("ok", true)) and str(ok2.get("reason", "")).contains("协议"))
-	var ok3: Dictionary = proto.call("client_check_hello", 3, "2.8.0", 3, "2.4.10", h, h)
+	# v2.9.0：协议 3 客户端/旧版本被拒绝
+	var ok_old3: Dictionary = proto.call("client_check_hello", 4, "2.10.0", 3, "2.10.0", h, h)
+	_check("PROTO.hello_proto3_rejected", not bool(ok_old3.get("ok", true)) and str(ok_old3.get("reason", "")).contains("协议"), str(ok_old3))
+	var ok3: Dictionary = proto.call("client_check_hello", 4, "2.10.0", 4, "2.4.10", h, h)
 	_check("PROTO.hello_ver_mismatch", not bool(ok3.get("ok", true)) and str(ok3.get("reason", "")).contains("版本"))
-	var ok4: Dictionary = proto.call("client_check_hello", 3, "2.8.0", 3, "2.8.0", h, h + 1)
+	var ok4: Dictionary = proto.call("client_check_hello", 4, "2.10.0", 4, "2.10.0", h, h + 1)
 	_check("PROTO.hello_settings_diff_ok", bool(ok4.get("ok", false)) and not bool(ok4.get("settings_ok", true)))
-	var ha1: Dictionary = proto.call("host_check_ack", 3, "2.8.0", 3, "2.8.0")
+	var ha1: Dictionary = proto.call("host_check_ack", 4, "2.10.0", 4, "2.10.0")
 	_check("PROTO.ack_ok", bool(ha1.get("ok", false)))
-	var ha2: Dictionary = proto.call("host_check_ack", 3, "2.8.0", 3, "2.4.10")
+	var ha2: Dictionary = proto.call("host_check_ack", 4, "2.10.0", 4, "2.4.10")
 	_check("PROTO.ack_ver_mismatch", not bool(ha2.get("ok", true)) and str(ha2.get("reason", "")).contains("版本不一致"))
-	var ha3: Dictionary = proto.call("host_check_ack", 3, "2.8.0", 1, "2.8.0")
+	var ha3: Dictionary = proto.call("host_check_ack", 4, "2.10.0", 1, "2.10.0")
 	_check("PROTO.ack_proto_mismatch", not bool(ha3.get("ok", true)))
+	var ha_old3: Dictionary = proto.call("host_check_ack", 4, "2.10.0", 3, "2.10.0")
+	_check("PROTO.ack_proto3_rejected", not bool(ha_old3.get("ok", true)), str(ha_old3))
+	# 协议常量与设置同步键
+	var pkm: Dictionary = proto.get_script_constant_map()
+	var sk: Array = pkm.get("SYNC_KEYS", [])
+	var submap: Dictionary = pkm.get("Sub", {}) if pkm.get("Sub", null) is Dictionary else {}
+	_check("PROTO.consts_v4", int(pkm.get("PROTO", 0)) == 4 and str(pkm.get("MOD_VERSION", "")) == "2.10.0"
+		and int(pkm.get("KIND_AMMO", 0)) == 255 and int(submap.get("AMMO_FULL", 0)) == 7, "proto=%s ver=%s" % [str(pkm.get("PROTO")), str(pkm.get("MOD_VERSION"))])
+	_check("PROTO.sync_has_ammo", sk.has("ammo_system") and sk.has("ammo_auto_ai") and sk.has("ammo_auto_player"), str(sk))
 	# v2.6.0：koh1 兼容判定
 	var ki_off := {"koh1_present": false, "koh1_active": false, "koh1_version": "", "koh1_api": 0, "koh1_net_full": false}
 	var ki_a := {"koh1_present": true, "koh1_active": true, "koh1_version": "5.2.3", "koh1_api": 1, "koh1_net_full": false}
@@ -482,11 +538,11 @@ func _test_part_kinds() -> void:
 	var uniq := {}
 	for k in ks:
 		uniq[int(k)] = true
-	_check("PART.kinds_free", ks.size() == 4 and uniq.size() == 4 and not ks.has(250)
-		and ks.has(251) and ks.has(252) and ks.has(253) and ks.has(254), str(ks))
+	_check("PART.kinds_free", ks.size() == 5 and uniq.size() == 5 and not ks.has(250)
+		and ks.has(251) and ks.has(252) and ks.has(253) and ks.has(254) and ks.has(255), str(ks))
 	var km: Dictionary = proto.get_script_constant_map()
 	_check("PART.kind_consts_match_proto", int(km.get("KIND_SETTINGS", -1)) == 251 and int(km.get("KIND_VEH", -1)) == 252
-		and int(km.get("KIND_CREW", -1)) == 253 and int(km.get("KIND_INF", -1)) == 254)
+		and int(km.get("KIND_CREW", -1)) == 253 and int(km.get("KIND_INF", -1)) == 254 and int(km.get("KIND_AMMO", -1)) == 255)
 	_check("PART.event_range", p.event_range() == Vector2i(252, 252) and int(km.get("EV_RP", -1)) == 252
 		and not bool(p.is_world(252)))
 	_check("PART.msg_free", int(km.get("MSG_RP", -1)) == 29)
@@ -509,11 +565,12 @@ func _test_snapshot_roundtrip() -> void:
 	hm.veh = [[101, _sample_veh()], [102, _sample_veh()]]
 	hm.crew = [[201, _sample_crew()]]
 	hm.inf = [[301, _sample_inf()], [302, _sample_inf()]]
+	hm.ammo = [[401, _sample_ammo()]]
 	var hp = _new_part(pscr, ng, hm)
 	hp._t = 10.0
 	var b := StreamPeerBuffer.new()
 	var n: int = hp.host_pack(b)
-	_check("SNAP.count_first", n == 6, "n=%d" % n)
+	_check("SNAP.count_first", n == 7, "n=%d" % n)
 	# 用真实 NetGame 的读包方式解析：id u32 + kind u8 + part.client_unpack
 	var cm := FakeMgr.new()
 	var cp = _new_part(pscr, ng, cm)
@@ -526,18 +583,22 @@ func _test_snapshot_roundtrip() -> void:
 		cp.client_unpack(kind, id, 0, b)
 	_check("SNAP.stream_consumed", b.get_available_bytes() == 0, "left=%d" % b.get_available_bytes())
 	_check("SNAP.kinds_seen", int(kinds_seen.get(251, 0)) == 1 and int(kinds_seen.get(252, 0)) == 2
-		and int(kinds_seen.get(253, 0)) == 1 and int(kinds_seen.get(254, 0)) == 2, str(kinds_seen))
+		and int(kinds_seen.get(253, 0)) == 1 and int(kinds_seen.get(254, 0)) == 2
+		and int(kinds_seen.get(255, 0)) == 1, str(kinds_seen))
 	cp.client_physics(0)
-	_check("SNAP.client_apply", cm.got.size() == 5 and cm.set_got.size() == 1 and cm.hello_got.is_empty(),
+	_check("SNAP.client_apply", cm.got.size() == 6 and cm.set_got.size() == 1 and cm.hello_got.is_empty(),
 		"got=%d set=%d" % [cm.got.size(), cm.set_got.size()])
 	var got_veh := {}
 	var got_inf := {}
+	var got_ammo := {}
 	var got_crew := 0
 	for e in cm.got:
 		if str(e[0]) == "veh":
 			got_veh[int(e[1])] = e[2]
 		elif str(e[0]) == "inf":
 			got_inf[int(e[1])] = e[2]
+		elif str(e[0]) == "ammo":
+			got_ammo[int(e[1])] = e[2]
 		elif str(e[0]) == "crew":
 			got_crew += 1
 	_check("SNAP.veh_payload", got_veh.has(101) and got_veh.has(102) and _near(float((got_veh[101] as Dictionary).get("hp", 0.0)), 333.5, 0.01)
@@ -545,6 +606,16 @@ func _test_snapshot_roundtrip() -> void:
 	_check("SNAP.inf_payload", got_inf.has(301) and _near(float((got_inf[301] as Dictionary).get("stress", 0.0)), 63.5, 0.01)
 		and int((got_inf[301] as Dictionary).get("cause", 0)) == 1)
 	_check("SNAP.settings_payload", cm.set_got.size() == 1 and int((cm.set_got[0] as Dictionary).get("seq", -1)) == 7)
+	# v2.9.0：KIND_AMMO 255 载荷（2 槽、多弹种条目、reload_t/tow_t/shots/ver/flags）
+	var ga: Dictionary = got_ammo.get(401, {}) if got_ammo.get(401, null) is Dictionary else {}
+	var gas: Array = ga.get("slots", [])
+	_check("SNAP.ammo_payload", gas.size() == 2 and int((gas[0] as Dictionary).get("slot", -1)) == 0
+		and int((gas[0] as Dictionary).get("selected", -1)) == 1 and ((gas[0] as Dictionary).get("entries", []) as Array).size() == 4
+		and _near(float((gas[0] as Dictionary).get("reload_t", 0.0)), 3.5, 0.01)
+		and int((gas[0] as Dictionary).get("shots", 0)) == 1 and int((gas[0] as Dictionary).get("ver", 0)) == 2
+		and int((gas[0] as Dictionary).get("flags", 0)) == 3
+		and _near(float((gas[1] as Dictionary).get("tow_t", 0.0)), 4.0, 0.01)
+		and int((gas[1] as Dictionary).get("slot", -1)) == 1, str(ga))
 
 	# 只改一名步兵压力：下一次快照只发这一条（限频 0.2s 内变化不重复发）
 	(hm.inf[0][1] as Dictionary)["stress"] = 70.0
@@ -575,14 +646,29 @@ func _test_snapshot_roundtrip() -> void:
 	hp._t = 11.5
 	var b5 := StreamPeerBuffer.new()
 	var n5: int = hp.host_pack(b5)
-	_check("SNAP.heartbeat_all", n5 == 6, "n5=%d" % n5)
+	_check("SNAP.heartbeat_all", n5 == 7, "n5=%d" % n5)
+
+	# v2.9.0：弹药签名变化立即发 KIND_AMMO(255)，客户端只读落地
+	(hm.ammo[0][1] as Dictionary)["sig"] = "ammo-sig-2"
+	hp._t = 11.55
+	var b5a := StreamPeerBuffer.new()
+	var n5a: int = hp.host_pack(b5a)
+	_check("SNAP.ammo_change_immediate", n5a == 1, "n5a=%d" % n5a)
+	b5a.seek(0)
+	var ida := b5a.get_u32()
+	var ka := b5a.get_u8()
+	cm.got.clear()
+	cp.client_unpack(ka, ida, 0, b5a)
+	cp.client_physics(0)
+	_check("SNAP.ammo_change_applied", ida == 401 and ka == 255 and cm.got.size() == 1
+		and str(cm.got[0][0]) == "ammo" and ((cm.got[0][2] as Dictionary).get("slots", []) as Array).size() == 2, str(cm.got))
 
 	# reset 后重新全量
 	hp.reset_host()
 	hp._t = 12.0
 	var b6 := StreamPeerBuffer.new()
 	var n6: int = hp.host_pack(b6)
-	_check("SNAP.reset_resends", n6 == 6, "n6=%d" % n6)
+	_check("SNAP.reset_resends", n6 == 7, "n6=%d" % n6)
 	ng.free()
 
 
@@ -594,9 +680,10 @@ func _test_events_and_late_join() -> void:
 	hm.veh = [[101, _sample_veh()]]
 	hm.crew = [[201, _sample_crew()]]
 	hm.inf = [[301, _sample_inf()], [302, _sample_inf()]]
+	hm.ammo = [[401, _sample_ammo()]]
 	var hp = _new_part(pscr, ng, hm)
 	var evs: Array = hp.host_join_events()
-	_check("JOIN.events_count", evs.size() == 5 and int(evs[0][0]) == 252 and int(evs[0][1]) == 1,
+	_check("JOIN.events_count", evs.size() == 6 and int(evs[0][0]) == 252 and int(evs[0][1]) == 1,
 		"n=%d first=%s" % [evs.size(), str(evs[0][1]) if evs.size() > 0 else "?"])
 	# 逐条 put_event/get_event 往返
 	var cm := FakeMgr.new()
@@ -612,18 +699,22 @@ func _test_events_and_late_join() -> void:
 			continue
 		cp.apply_event(got)
 	_check("JOIN.wire_roundtrip", bad == 0, "bad=%d" % bad)
-	_check("JOIN.hello_applied", cm.hello_got.size() == 1 and int((cm.hello_got[0] as Dictionary).get("proto", 0)) == 3)
-	_check("JOIN.full_applied", cm.got.size() == 4 and cm.set_got.is_empty(), "got=%d" % cm.got.size())
+	_check("JOIN.hello_applied", cm.hello_got.size() == 1 and int((cm.hello_got[0] as Dictionary).get("proto", 0)) == 4)
+	_check("JOIN.full_applied", cm.got.size() == 5 and cm.set_got.is_empty(), "got=%d" % cm.got.size())
 	var full_flags := 0
+	var full_ammo := 0
 	for e in cm.got:
 		if bool(e[3]):
 			full_flags += 1
-	_check("JOIN.full_marked", full_flags == 4, "full=%d" % full_flags)
+		if str(e[0]) == "ammo" and bool(e[3]) and int(e[1]) == 401 and ((e[2] as Dictionary).get("slots", []) as Array).size() == 2:
+			full_ammo += 1
+	_check("JOIN.full_marked", full_flags == 5, "full=%d" % full_flags)
+	_check("JOIN.ammo_full_late_join", full_ammo == 1, str(cm.got))
 
 	# 房主未启用：只发 HELLO（rp_on=false）
 	var hm2 := FakeMgr.new()
 	hm2.host_active = false
-	hm2.settings = {"proto": 3, "version": "2.8.0", "seq": 0, "rp_on": false, "hash": 0, "json": "{}"}
+	hm2.settings = {"proto": 4, "version": "2.10.0", "seq": 0, "rp_on": false, "hash": 0, "json": "{}"}
 	var hp2 = _new_part(pscr, ng, hm2)
 	var evs2: Array = hp2.host_join_events()
 	_check("JOIN.host_off_hello_only", evs2.size() == 1 and int(evs2[0][1]) == 1 and not bool((evs2[0][2] as Dictionary).get("rp_on", true)))
@@ -671,12 +762,21 @@ func _test_unknown_safe() -> void:
 	_check("UNKNOWN.truncated_event", ev2.is_empty())
 	_check("UNKNOWN.no_apply", cm.got.is_empty() and cm.set_got.is_empty())
 	# 模拟 _kind_part 分发：我们的 kind 有 part，未知 kind 安全为 null
-	var km := {251: cp, 252: cp, 253: cp, 254: cp}
+	var km := {251: cp, 252: cp, 253: cp, 254: cp, 255: cp}
 	var ok_dispatch := true
-	for k in [251, 252, 253, 254]:
+	for k in [251, 252, 253, 254, 255]:
 		if not km.has(k) or km[k] != cp:
 			ok_dispatch = false
-	_check("UNKNOWN.kind_dispatch", ok_dispatch and not km.has(255) and km.get(255, null) == null)
+	_check("UNKNOWN.kind_dispatch", ok_dispatch and km.has(255) and km.get(999, null) == null)
+	# 截断的 KIND_AMMO 载荷安全返回空
+	var b_am := StreamPeerBuffer.new()
+	b_am.put_u8(1)
+	b_am.put_u8(0)
+	b_am.put_u8(1)
+	b_am.put_u8(4)
+	b_am.put_u16(0)
+	b_am.seek(0)
+	_check("UNKNOWN.ammo_truncated", (codec.call("unpack_ammo", b_am) as Dictionary).is_empty())
 	ng.free()
 
 
@@ -694,7 +794,7 @@ func _test_manager_handshake() -> void:
 	m.call("on_match_started")
 	var gi0: Dictionary = m.call("gate_info")
 	_check("MGR.client_pending", int(gi0.get("role", 0)) == 2 and not bool(gi0.get("client_on", true)) and bool(gi0.get("client_pending", false)), str(gi0))
-	var hello := {"proto": 3, "version": "2.8.0", "seq": 0, "rp_on": true, "hash": 4242,
+	var hello := {"proto": 4, "version": "2.10.0", "seq": 0, "rp_on": true, "hash": 4242,
 		"json": JSON.stringify({"difficulty": "平衡", "armor_scale": 1.6, "lethal_blast": true})}
 	m.call("mp_client_hello", hello)
 	var gi1: Dictionary = m.call("gate_info")
@@ -753,7 +853,7 @@ func _test_manager_handshake() -> void:
 	_check("MGR.host_live_registered", hc.has(5) and hc.has(10) and hc.has(13) and not bool(hc[10]["ack"])
 		and bool(hc[10]["catchup_seen"]) and not bool(hc[10]["caught"]) and not bool(hc[13]["catchup_seen"]),
 		str(hc.get(10, {})))
-	m3.call("_on_msg", 5, _ack_buf("2.8.0"))
+	m3.call("_on_msg", 5, _ack_buf("2.10.0"))
 	_check("MGR.host_ack_ok", bool(hc[5]["ack"]) and not bool(hc[5]["rejected"]) and int((m3.get("stats") as Dictionary).get("ack_rx", 0)) == 1)
 	m3.call("_on_msg", 6, _ack_buf("2.4.10"))
 	_check("MGR.host_ack_mismatch_reject", bool(hc[6]["rejected"]) and int((m3.get("stats") as Dictionary).get("reject", 0)) == 1, str(hc[6]))
@@ -814,7 +914,7 @@ func _test_manager_handshake() -> void:
 	fs2.clients[11].erase("catchup_t")
 	m5.set("_now", 0.5)
 	m5.call("_host_tick", 0.1)
-	m5.call("_on_msg", 11, _ack_buf("2.8.0"))
+	m5.call("_on_msg", 11, _ack_buf("2.10.0"))
 	m5.set("_now", 60.0)
 	m5.call("_host_tick", 0.1)
 	m5.set("_now", 300.0)
@@ -824,7 +924,7 @@ func _test_manager_handshake() -> void:
 		and bool(hc5[11]["caught"]), str(hc5.get(11, {})))
 	# D) ACK 早于房主首次 tick 登记（客户端在 LIVE 后立即回 ACK）→ 后续计时不误拒
 	fs2.clients[20] = {"stage": 4, "name": "EarlyAck", "catchup_t": 1000}
-	m5.call("_on_msg", 20, _ack_buf("2.8.0"))
+	m5.call("_on_msg", 20, _ack_buf("2.10.0"))
 	m5.set("_now", 400.0)
 	m5.call("_host_tick", 0.1)
 	_check("MGR.ack_before_register_no_reject", bool(hc5[20]["ack"]) and not bool(hc5[20]["rejected"]) and fs2.rejected.is_empty(),
@@ -856,7 +956,7 @@ func _test_manager_handshake() -> void:
 	m4.set("role_override", 1)
 	m4.call("on_match_started")
 	var sd: Dictionary = m4.call("mp_settings_dict")
-	_check("MGR.host_settings_dict", int(sd.get("proto", 0)) == 3 and str(sd.get("version", "")) == "2.8.0"
+	_check("MGR.host_settings_dict", int(sd.get("proto", 0)) == 4 and str(sd.get("version", "")) == "2.10.0"
 		and bool(sd.get("rp_on", false)) and str(sd.get("json", "")).contains("difficulty"), str(sd.keys()))
 
 
@@ -1357,7 +1457,7 @@ func _test_koh1() -> void:
 		_check("KOH1.client_no_local_injury_stress", _near(cr, 0.0, 0.0001))
 		_check("KOH1.ui_client_unsynced", unsync == "KOH1：未同步（以房主为准）", unsync)
 
-	# --- 12) 面板：koh1 激活 → 伤势行“由断肢接管”+ KOH1 行；无 koh1 → 无 KOH1 行 ---
+	# --- 12) 面板：koh1 激活 → 伤势由断肢接管 + koh1 多行块（v2.9.0）；无 koh1 → 无 KOH1 行 ---
 	fk.incap = {id2: {"evac_tier": 3, "arms_lost": 0, "legs_lost": 1, "downed": false, "incapacitated": false,
 		"evac_state": "evac", "requires_stretcher": true}}
 	fk.triage = {id2: {"need": "surgery", "tier": 3, "evac_state": "evac"}}
@@ -1370,9 +1470,15 @@ func _test_koh1() -> void:
 	var j3 := ""
 	for ln in lines3:
 		j3 += str(ln.get("text", "")) + "|"
-	_check("KOH1.ui_rows", lines3.size() == 5 and j3.contains("伤势：由断肢接管") and j3.contains("状态：由断肢接管")
-		and j3.contains("KOH1：") and j3.contains("后送 T3") and j3.contains("分诊:surgery")
-		and j3.contains("前往 野战医院 35m"), j3)
+	_check("KOH1.ui_rows", lines3.size() == 9 and lines3.size() <= 16 and j3.contains("伤势：由断肢接管")
+		and j3.contains("状态：由断肢接管") and j3.contains("断肢：左腿已断 · 出血0.7")
+		and j3.contains("前往 野战医院 35m") and j3.contains("行动：需担架 ｜ 断腿1")
+		and j3.contains("后送：危重后送") and j3.contains("evac")
+		and j3.contains("分诊：外科/医院") and j3.contains("tier=3"), j3)
+	# v2.9.0：旧 status_line 仍兼容（房主/单行）
+	var legacy3: String = str(bridge.call("status_line", s2))
+	_check("KOH1.ui_legacy_line", legacy3.begins_with("KOH1：") and legacy3.contains("分诊:surgery")
+		and legacy3.contains("前往 野战医院 35m"), legacy3)
 	bridge.set("obj_override", null)
 	bridge.set("force_absent", true)
 	bridge.call("refresh")
@@ -1442,7 +1548,7 @@ func _test_mp_koh1() -> void:
 	mc.call("setup", fhc, api)
 	mc.set("role_override", 2)
 	mc.call("on_match_started")
-	var hk := {"proto": 3, "version": "2.8.0", "seq": 0, "rp_on": true, "hash": 4242,
+	var hk := {"proto": 4, "version": "2.10.0", "seq": 0, "rp_on": true, "hash": 4242,
 		"json": JSON.stringify({"difficulty": "平衡", "armor_scale": 1.6, "koh1_present": true, "koh1_active": true,
 			"koh1_version": "5.2.3", "koh1_api": 1, "koh1_net_full": false})}
 	mc.call("mp_client_hello", hk)
@@ -1483,18 +1589,18 @@ func _test_mp_koh1() -> void:
 	mk.set("_now", 0.0)
 	mk.call("_host_tick", 0.1)
 	var badk := {"koh1_present": true, "koh1_active": true, "koh1_version": "5.2.4", "koh1_api": 1, "koh1_net_full": false}
-	mk.call("_on_msg", 30, _ack_buf_koh("2.8.0", badk))
+	mk.call("_on_msg", 30, _ack_buf_koh("2.10.0", badk))
 	var hck: Dictionary = mk.get("_host_clients")
 	_check("MGR.host_ack_koh1_mismatch_reject", bool(hck[30]["rejected"]) and fsk.rejected.size() == 1
 		and str(fsk.rejected[0][1]).contains("koh1 版本不一致"), str(fsk.rejected))
-	mk.call("_on_msg", 31, _ack_buf_koh("2.8.0", ki_a))
+	mk.call("_on_msg", 31, _ack_buf_koh("2.10.0", ki_a))
 	_check("MGR.host_ack_koh1_ok", bool(hck[31]["ack"]) and not bool(hck[31]["rejected"]) and fsk.rejected.size() == 1)
 	# 房主未启用 koh1 而客户端启用 → 拒绝
 	fhk.koh_info = {"koh1_present": false, "koh1_active": false, "koh1_version": "", "koh1_api": 0, "koh1_net_full": false}
 	fsk.clients[32] = {"stage": 4, "name": "K32", "catchup_t": 1}
 	mk.set("_now", 1.0)
 	mk.call("_host_tick", 0.1)
-	mk.call("_on_msg", 32, _ack_buf_koh("2.8.0", ki_a))
+	mk.call("_on_msg", 32, _ack_buf_koh("2.10.0", ki_a))
 	_check("MGR.host_ack_koh1_active_mismatch_reject", bool(hck[32]["rejected"]) and fsk.rejected.size() == 2
 		and str(fsk.rejected[1][1]).contains("启用状态不一致"), str(fsk.rejected))
 	# 设置快照包含 koh1 字段（参与哈希）
@@ -1505,7 +1611,7 @@ func _test_mp_koh1() -> void:
 	var jk := str(sdk.get("json", ""))
 	_check("MGR.host_settings_koh1_fields", jk.contains("koh1_active") and jk.contains("koh1_present")
 		and jk.contains("koh1_version") and jk.contains("koh1_api") and jk.contains("koh1_net_full")
-		and int(sdk.get("proto", 0)) == 3, jk.substr(0, 160))
+		and int(sdk.get("proto", 0)) == 4, jk.substr(0, 160))
 	# 真实 main.gd 的设置快照也带 koh1 字段
 	var sd_real: Dictionary = host.call("realism_mp_settings_dict")
 	var khr: Dictionary = host.call("realism_koh_handshake_info")
@@ -2558,3 +2664,151 @@ func _test_hull_cache_overlay() -> void:
 		and _near(float(st2s.get("ring_alpha", 0.0)), 0.22, 0.001) and not bool(st3s.get("ring", true)) and _near(float(st3s.get("r", 0.0)), 2.0, 0.001),
 		"%s/%s/%s" % [str(st1s), str(st2s), str(st3s)])
 	ov3.free()
+
+
+# ---------------------------------------------------------------------------
+# v2.9.0：药分弹种联机（协议 4 / KIND_AMMO 255 / SUB_AMMO_FULL 7 / MSG_RP t=3）
+# ---------------------------------------------------------------------------
+
+func _am_buf(nid: int, slot: int, idx: int) -> StreamPeerBuffer:
+	var b := StreamPeerBuffer.new()
+	b.put_u8(3)
+	b.put_u32(nid & 0xFFFFFFFF)
+	b.put_u16(slot & 0xFFFF)
+	b.put_u16(idx & 0xFFFF)
+	b.seek(0)
+	return b
+
+
+func _test_ammo_net() -> void:
+	var mscr = api.load_script("net/rp_net.gd")
+	_check("AMNET.load", mscr != null)
+	if mscr == null:
+		return
+	# 1) 编解码 round-trip / 快照大小 / 截断安全
+	var sa := _sample_ammo()
+	var bb := StreamPeerBuffer.new()
+	codec.call("pack_ammo", bb, sa)
+	var sz: int = (bb.data_array as PackedByteArray).size()
+	var rt := _roundtrip(codec, "pack_ammo", "unpack_ammo", sa)
+	var slots: Array = rt.get("slots", [])
+	_check("AMNET.codec_roundtrip", slots.size() == 2 and int((slots[0] as Dictionary).get("selected", -1)) == 1
+		and ((slots[0] as Dictionary).get("entries", []) as Array).size() == 4
+		and int((((slots[0] as Dictionary).get("entries", []) as Array)[0] as Array)[1]) == 9
+		and _near(float((slots[0] as Dictionary).get("reload_t", 0.0)), 3.5, 0.01)
+		and _near(float((slots[1] as Dictionary).get("tow_t", 0.0)), 4.0, 0.01)
+		and int((slots[0] as Dictionary).get("flags", 0)) == 3 and int(rt.get("_left", -1)) == 0, str(rt))
+	# v2.10.0：附加字段 reload_eff（每槽 n × u16 0.01s）往返一致，协议仍为 4
+	var re0: Array = (slots[0] as Dictionary).get("reload_eff", []) if slots.size() > 0 else []
+	var re1: Array = (slots[1] as Dictionary).get("reload_eff", []) if slots.size() > 1 else []
+	_check("AMNET.codec_reload_eff_roundtrip", re0.size() == 4 and re1.size() == 1
+		and _near(float(re0[0]), 6.0, 0.01) and _near(float(re0[1]), 5.0, 0.01) and _near(float(re0[2]), 7.0, 0.01)
+		and _near(float(re0[3]), 9.0, 0.01) and _near(float(re1[0]), 10.0, 0.01), str(re0) + " / " + str(re1))
+	_check("AMNET.snapshot_size", sz == 69 and sz <= 96, "sz=%d" % sz)
+	var tr_bad := 0
+	for cut in [0, 1, 5, 20, 40, sz - 1]:
+		var bt := StreamPeerBuffer.new()
+		bt.data_array = (bb.data_array as PackedByteArray).slice(0, cut)
+		bt.seek(0)
+		if not (codec.call("unpack_ammo", bt) as Dictionary).is_empty():
+			tr_bad += 1
+	_check("AMNET.codec_truncated_safe", tr_bad == 0, "bad=%d" % tr_bad)
+	# 2) 房主 _on_msg t=3：接受本队 / 拒绝无权（他队、未知载具、已毁、非法槽位、非法索引、截断）
+	var fh := FakeHost.new()
+	var fa := FakeAmmoNet.new()
+	fh._ammo = fa
+	var mh = mscr.new()
+	mh.call("setup", fh, api)
+	mh.set("role_override", 1)
+	mh.call("on_match_started")
+	var pteam: int = int(mh.call("_peer_team", 7))
+	var fv := FakeVehNet.new()
+	fv.team = pteam
+	mh.set("_obj_override", {500: fv})
+	mh.call("_on_msg", 7, _am_buf(500, 0, 3))
+	var st_h: Dictionary = mh.get("stats")
+	_check("AMNET.host_accept_own", fa.calls.size() == 1 and str(fa.calls[0][1]) == "shell" and int(fa.calls[0][2]) == 3
+		and int(st_h.get("ammo_req", 0)) == 1 and int(st_h.get("ammo_accept", 0)) == 1 and int(st_h.get("ammo_reject", 0)) == 0, str(fa.calls))
+	mh.call("_on_msg", 7, _am_buf(500, 1, 0))
+	_check("AMNET.host_accept_tow_slot", fa.calls.size() == 2 and str(fa.calls[1][1]) == "tow", str(fa.calls))
+	fv.team = pteam + 1
+	mh.call("_on_msg", 7, _am_buf(500, 0, 1))
+	_check("AMNET.host_reject_other_team", fa.calls.size() == 2 and int((mh.get("stats") as Dictionary).get("ammo_reject", 0)) == 1)
+	fv.team = pteam
+	mh.set("_obj_override", {})
+	mh.call("_on_msg", 7, _am_buf(500, 0, 0))
+	mh.set("_obj_override", {500: fv})
+	fv.dead = true
+	mh.call("_on_msg", 7, _am_buf(500, 0, 0))
+	fv.dead = false
+	mh.call("_on_msg", 7, _am_buf(500, 2, 0))
+	fa.accept = false
+	mh.call("_on_msg", 7, _am_buf(500, 0, 9))
+	var rej: int = int((mh.get("stats") as Dictionary).get("ammo_reject", 0))
+	_check("AMNET.host_reject_invalid", fa.calls.size() == 3 and str(fa.calls[2][1]) == "shell" and int(fa.calls[2][2]) == 9 and rej == 5,
+		"rej=%d calls=%d" % [rej, fa.calls.size()])
+	fa.accept = true
+	var bt2 := StreamPeerBuffer.new()
+	bt2.put_u8(3)
+	bt2.put_u32(500)
+	bt2.seek(0)
+	mh.call("_on_msg", 7, bt2)
+	_check("AMNET.host_truncated_reject", int((mh.get("stats") as Dictionary).get("ammo_reject", 0)) == 6 and fa.calls.size() == 3,
+		"rej=%d calls=%d" % [int((mh.get("stats") as Dictionary).get("ammo_reject", 0)), fa.calls.size()])
+	# 客户端角色不处理 t=3（仅房主 role==1）
+	mh.set("role_override", 2)
+	mh.call("_on_msg", 7, _am_buf(500, 0, 0))
+	_check("AMNET.client_ignores_request", fa.calls.size() == 3 and int((mh.get("stats") as Dictionary).get("ammo_req", 0)) == 7,
+		"req=%d calls=%d" % [int((mh.get("stats") as Dictionary).get("ammo_req", 0)), fa.calls.size()])
+	# 3) 客户端只读落地：mp_client_ammo → host._mp_apply_ammo（不本地结算）
+	var fh2 := FakeHost.new()
+	fh2.mp_client = true
+	var mc = mscr.new()
+	mc.call("setup", fh2, api)
+	mc.set("role_override", 2)
+	mc.call("on_match_started")
+	mc.call("mp_client_ammo", 401, sa, true)
+	_check("AMNET.client_apply_snapshot", fh2.ammo_applied.size() == 1 and int(fh2.ammo_applied[0][0]) == 401
+		and bool(fh2.ammo_applied[0][2]) and int((mc.get("stats") as Dictionary).get("ammo_rx", 0)) == 1, str(fh2.ammo_applied))
+	# 4) 设置快照包含三项弹药设置 + 协议 4
+	fh2.mp_client = false
+	fh2.settings_v = {"difficulty": "平衡", "ammo_system": true, "ammo_auto_ai": true, "ammo_auto_player": false}
+	var mh2 = mscr.new()
+	mh2.call("setup", fh2, api)
+	mh2.set("role_override", 1)
+	mh2.call("on_match_started")
+	var sd: Dictionary = mh2.call("mp_settings_dict")
+	var sj := str(sd.get("json", ""))
+	_check("AMNET.settings_has_ammo", int(sd.get("proto", 0)) == 4 and str(sd.get("version", "")) == "2.10.0"
+		and sj.contains("ammo_system") and sj.contains("ammo_auto_ai") and sj.contains("ammo_auto_player"), sj)
+	# 5) 协议 3 客户端被拒（客户端侧校验 + 房主侧 ACK 校验）
+	var fo := FakeHost.new()
+	fo.hash_v = 11
+	var mo = mscr.new()
+	mo.call("setup", fo, api)
+	mo.set("role_override", 2)
+	mo.call("on_match_started")
+	var oldh := {"proto": 3, "version": "2.8.0", "seq": 0, "rp_on": true, "hash": 11,
+		"json": JSON.stringify({"difficulty": "平衡"})}
+	mo.call("mp_client_hello", oldh)
+	_check("AMNET.proto3_client_rejected", int((mo.call("gate_info") as Dictionary).get("client_state", 0)) == 3
+		and fo.applied.size() >= 1 and not bool(fo.applied[0][1]), str(fo.toasts))
+	var fh3 := FakeHost.new()
+	var mh3 = mscr.new()
+	mh3.call("setup", fh3, api)
+	mh3.set("role_override", 1)
+	mh3.call("on_match_started")
+	var fs := FakeSession.new()
+	mh3.set("_session_override", fs)
+	mh3.call("_on_msg", 9, _ack_buf("2.8.0", 3))
+	_check("AMNET.proto3_ack_rejected", fs.rejected.size() == 1 and int(fs.rejected[0][0]) == 9
+		and int((mh3.get("stats") as Dictionary).get("reject", 0)) == 1, str(fs.rejected))
+	# 6) 设置关闭 ammo_system → 主机不收集弹药快照（回退原版）
+	var fh4 := FakeHost.new()
+	fh4.settings_v = {"difficulty": "平衡", "ammo_system": false, "ammo_auto_ai": true, "ammo_auto_player": false}
+	var mh4 = mscr.new()
+	mh4.call("setup", fh4, api)
+	mh4.set("role_override", 1)
+	mh4.call("on_match_started")
+	var sd4: Dictionary = mh4.call("mp_settings_dict")
+	_check("AMNET.settings_off_mirrored", str(sd4.get("json", "")).contains("\"ammo_system\":false"), str(sd4.get("json", "")))

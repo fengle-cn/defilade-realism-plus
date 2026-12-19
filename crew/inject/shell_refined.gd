@@ -3,6 +3,11 @@ extends "res://scripts/weapons/shell.gd"
 # crew_refinement · T4 主炮炮弹跳弹重写（运行时子类，单机门控）
 # Shell 本体无弹药类型字段：按任务书 2.5 归为“装甲穿透型(AP)”处理并记录。
 # 跳弹与否交由 gate.cr_resolve_armor(入射角 + 分区基础装甲 + 穿深) 决定；不再调用 hull.ricochet_chance。
+# v2.9.0：接入弹药子系统（ammo_subsystem.gd）：按当前弹种写入 armour_k / blast_k / _cr_proj_kind；
+#         _deflect 用当前弹种投影类型；弹池全空时由 ammo_on_shell_launch 返回 block 不发射空弹。
+#         弹药独立于 crew_refinement：ammo_is_active 时即使 cr_is_active=false 也生效。
+
+var _cr_proj_kind := "AP"
 
 func _cr_gate_node():
 	var t := Engine.get_main_loop() as SceneTree
@@ -29,7 +34,7 @@ func _deflect(hit: Dictionary) -> bool:
 	var incoming: = _vel.normalized()
 	# v2.3.0：统一单次判定（入射角 + 分区装甲 + 穿深），结果缓存给 _hit_at 复用；未穿透一律按跳弹处理（不扣血/不伤组件）
 	var res: Dictionary = gate.call("cr_resolve_shot", hull, hit.position, hit.normal, incoming,
-		Vehicle.SHELL_ARMOUR * armour_k, "AP")
+		Vehicle.SHELL_ARMOUR * armour_k, str(_cr_proj_kind))
 	if heavy_bites_on and shooter != null and is_instance_valid(shooter) and shooter is Vehicle\
 	and (shooter as Vehicle).is_tank() and not hull.is_tank():
 		if bool(res.get("ricochet", true)):
@@ -45,6 +50,17 @@ func _deflect(hit: Dictionary) -> bool:
 # 炮管损坏：主炮发射时按散射角明显偏离瞄准线（精度/散布大幅下降）
 func launch(g: Node, by: Node, in_team: int, from: Vector3, dir: Vector3) -> void:
 	var gate = _cr_gate_node()
+	if gate != null and bool(gate.call("ammo_is_active")):
+		var spec = gate.call("ammo_on_shell_launch", self, by)
+		if spec is Dictionary:
+			if bool(spec.get("block", false)):
+				return
+			if str(spec.get("state", "")) == "ok":
+				if spec.get("shell_armour_k", null) != null:
+					armour_k = float(spec.get("shell_armour_k", armour_k))
+				if spec.get("blast_k", null) != null:
+					blast_k = float(spec.get("blast_k", blast_k))
+				_cr_proj_kind = str(spec.get("proj_kind", "AP"))
 	if gate != null and bool(gate.call("cr_is_active")) and by != null and by is Vehicle:
 		var k: float = float(gate.call("cr_barrel_scatter", by))
 		if k > 0.0:

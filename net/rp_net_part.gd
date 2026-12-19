@@ -1,13 +1,14 @@
 extends NetPart
-## Realism+ v2.5.0 联机适配 · NetPart
+## Realism+ v2.9.0 联机适配 · NetPart
 ## 只负责「线上传输」：快照里的变化量（KIND_*）与事件（EV_RP 子类型）。
 ## 数据收集与落地都交给 mgr（net/rp_net.gd）；本类不直接改游戏对象，便于无头单测用假 mgr 驱动。
-## kind: 251 设置 / 252 载具+组件 / 253 乘员 / 254 步兵；event: 252。
+## kind: 251 设置 / 252 载具+组件 / 253 乘员 / 254 步兵 / 255 弹药分弹种；event: 252。
 
 const KIND_SETTINGS := 251
 const KIND_VEH := 252
 const KIND_CREW := 253
 const KIND_INF := 254
+const KIND_AMMO := 255
 const EV_RP := 252
 
 const SUB_HELLO := 1
@@ -16,8 +17,10 @@ const SUB_DISABLE := 3
 const SUB_VEH_FULL := 4
 const SUB_CREW_FULL := 5
 const SUB_INF_FULL := 6
+const SUB_AMMO_FULL := 7
 
 const HB := 1.0
+const AMMO_HB := 1.0
 const INF_GAP := 0.2
 const MIN_GAP := 0.045
 
@@ -27,10 +30,12 @@ var _t := 0.0
 var _in_veh := {}
 var _in_crew := {}
 var _in_inf := {}
+var _in_ammo := {}
 var _in_set = null
 var _sent_veh := {}
 var _sent_crew := {}
 var _sent_inf := {}
+var _sent_ammo := {}
 var _sent_set_sig := ""
 var _sent_set_t := -10.0
 
@@ -38,15 +43,17 @@ var _sent_set_t := -10.0
 var tx_veh := 0
 var tx_crew := 0
 var tx_inf := 0
+var tx_ammo := 0
 var tx_set := 0
 var rx_veh := 0
 var rx_crew := 0
 var rx_inf := 0
+var rx_ammo := 0
 var rx_set := 0
 
 
 func kinds() -> Array[int]:
-	return [KIND_SETTINGS, KIND_VEH, KIND_CREW, KIND_INF]
+	return [KIND_SETTINGS, KIND_VEH, KIND_CREW, KIND_INF, KIND_AMMO]
 
 
 func event_range() -> Vector2i:
@@ -62,6 +69,7 @@ func reset_host() -> void:
 	_sent_veh.clear()
 	_sent_crew.clear()
 	_sent_inf.clear()
+	_sent_ammo.clear()
 	_sent_set_sig = ""
 	_sent_set_t = -10.0
 
@@ -70,6 +78,7 @@ func reset_client() -> void:
 	_in_veh.clear()
 	_in_crew.clear()
 	_in_inf.clear()
+	_in_ammo.clear()
 	_in_set = null
 
 
@@ -150,6 +159,23 @@ func host_pack(b: StreamPeerBuffer) -> int:
 		_sent_inf[iid] = {"sig": isig, "t": now, "flags": iflags}
 		tx_inf += 1
 		n += 1
+	# ---- v2.9.0 弹药分弹种（KIND_AMMO 255）：签名变化立即发（限频），无变化 1Hz 心跳 ----
+	for pair in mgr.mp_collect_ammo():
+		var aid_id: int = int(pair[0])
+		var adata: Dictionary = pair[1]
+		var asig := str(adata.get("sig", str(adata)))
+		var alast = _sent_ammo.get(aid_id, null)
+		if alast != null:
+			if asig == str(alast["sig"]) and now - float(alast["t"]) < AMMO_HB:
+				continue
+			if asig != str(alast["sig"]) and now - float(alast["t"]) < MIN_GAP:
+				continue
+		b.put_u32(aid_id)
+		b.put_u8(KIND_AMMO)
+		codec.call("pack_ammo", b, adata)
+		_sent_ammo[aid_id] = {"sig": asig, "t": now}
+		tx_ammo += 1
+		n += 1
 	return n
 
 
@@ -177,6 +203,11 @@ func client_unpack(kind: int, id: int, _t_us: int, b: StreamPeerBuffer) -> void:
 			if not idata.is_empty():
 				_in_inf[id] = idata
 				rx_inf += 1
+		KIND_AMMO:
+			var adata: Dictionary = codec.call("unpack_ammo", b)
+			if not adata.is_empty():
+				_in_ammo[id] = adata
+				rx_ammo += 1
 
 
 func client_physics(_rt: int) -> void:
@@ -201,6 +232,11 @@ func client_physics(_rt: int) -> void:
 		_in_inf = {}
 		for id in idata:
 			mgr.mp_client_inf(int(id), idata[id])
+	if not _in_ammo.is_empty():
+		var adata := _in_ammo
+		_in_ammo = {}
+		for id in adata:
+			mgr.mp_client_ammo(int(id), adata[id])
 
 
 func host_join_events() -> Array:
@@ -217,6 +253,8 @@ func host_join_events() -> Array:
 		out.append([EV_RP, SUB_CREW_FULL, int(pair[0]), pair[1]])
 	for pair in mgr.mp_collect_inf():
 		out.append([EV_RP, SUB_INF_FULL, int(pair[0]), pair[1]])
+	for pair in mgr.mp_collect_ammo():
+		out.append([EV_RP, SUB_AMMO_FULL, int(pair[0]), pair[1]])
 	return out
 
 
@@ -242,6 +280,9 @@ func apply_event(ev: Array) -> void:
 		SUB_INF_FULL:
 			if ev.size() > 3:
 				mgr.mp_client_inf(int(ev[2]), ev[3], true)
+		SUB_AMMO_FULL:
+			if ev.size() > 3:
+				mgr.mp_client_ammo(int(ev[2]), ev[3], true)
 
 
 func put_event(b: StreamPeerBuffer, ev: Array) -> void:
@@ -261,6 +302,9 @@ func put_event(b: StreamPeerBuffer, ev: Array) -> void:
 		SUB_INF_FULL:
 			b.put_u32(int(ev[2]))
 			codec.call("pack_inf", b, ev[3])
+		SUB_AMMO_FULL:
+			b.put_u32(int(ev[2]))
+			codec.call("pack_ammo", b, ev[3])
 
 
 func get_event(code: int, b: StreamPeerBuffer) -> Array:
@@ -293,4 +337,10 @@ func get_event(code: int, b: StreamPeerBuffer) -> Array:
 			if idata.is_empty():
 				return []
 			return [EV_RP, sub, iid, idata]
+		SUB_AMMO_FULL:
+			var amid := b.get_u32()
+			var adata: Dictionary = codec.call("unpack_ammo", b)
+			if adata.is_empty():
+				return []
+			return [EV_RP, sub, amid, adata]
 	return []
