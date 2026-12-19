@@ -1,0 +1,663 @@
+{
+ "schema": "realism_plus.armor_table",
+ "version": "2.0.0",
+ "game_version": "v0.1.250",
+ "units": "参与判定的 front/side/rear/turret 已是游戏内 through 量纲（game units）；ref_mm 保留 WT/专家基础厚度（mm）仅作溯源，不再二次乘算。",
+ "unit_system": "game_through_units",
+ "through_per_mm": 1.1,
+ "armor_k": 1.0,
+ "calibration": {
+  "anchors": [
+   "T-90A 车体正面 WT 基础 105mm：AP(150) 0° 应击穿（150/105=1.43），HEAT(100) 应不穿（100/105=0.95）→ 0.95 < k <= 1.43",
+   "M1A2 车体正面 WT 基础 133mm：AP(150) 应击穿（k <= 1.13）；HEAT(100) 不穿（k > 0.75）",
+   "T-72A 车体正面 WT 基础 110mm：AP(150) 击穿（k <= 1.36）；HEAT(100) 不穿（k > 0.91）",
+   "BTR-80A 12mm 与 BM-13N 5mm：任何方向都应被 AP/HEAT 击穿（k 不设上限）"
+  ],
+  "chosen_k": 1.1,
+  "rationale": "取 k=1.10：T-90A 115.5 / T-72A 121 / M1A2 146.3 < AP150（0° 可穿，留 2.5%~23% 余量），HEAT100 打不穿这三级正面；T-90M 193.6 基础正面装甲免疫 AP150/HEAT100；Leopard 2A7V 88 来自 WT 基础钢板 80mm（复合/附加不计入），HEAT100 可穿。全部换算在表内一次性完成，代码直接读 front/side/rear/turret 并与 through 比较，armor_k 固定 1.0 不再乘毫米。"
+ },
+ "armor_k_note": "armor_k=1.0：毫米→游戏单位的换算已写入 through_per_mm 与各车 front/side/rear/turret，代码不再二次换算。",
+ "source_policy": "source 仅允许 wt_wiki（8 辆，逐辆对应 WT 页面并记录 URL/日期/四区含义）与 expert_panel（24 辆，无 WT 直接对应；三位专家讨论纪要见 crew/data/armor_experts.md）。本条废止 assumed 占位：所有 32 条均有明确来源与 ref_mm 依据。",
+ "zero_policy": "四区均 >0；如未来出现 0，必须在 zone_notes 写明原因（如无炮塔/无装甲区），不得用 0 表示未知。",
+ "zone_definition": {
+  "front": "车体正面（首上/首下/前装甲）基础名义厚度",
+  "side": "车体侧面基础名义厚度",
+  "rear": "车体后面（发动机舱后板/尾门）基础名义厚度",
+  "turret": "炮塔正面（有炮塔）或上部战斗室/发射装置正面；多面炮塔只取正面，不取最有利值"
+ },
+ "conversion_note": "计算公式（crew_subsystem.cr_shoot_geometry）：effective = 该区值 / max(cos(入射角), 0.2 AP / 0.5 HEAT)；AP 需 角<70° 且 raw(through/m) >= effective；HEAT 需 角<82° 且 raw >= effective。表中值已是 effective 的分子（游戏单位）。",
+ "entries": {
+  "7": {
+   "front": 88.0,
+   "side": 38.5,
+   "rear": 22.0,
+   "turret": 88.0,
+   "class": "medium",
+   "ref_mm": {
+    "front": 80,
+    "side": 35,
+    "rear": 20,
+    "turret": 80
+   },
+   "source": "wt_wiki",
+   "source_variant": "Leopard 2A7V",
+   "source_url": "https://wiki.warthunder.com/Leopard_2A7V",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔正面；Hull 80/35/20，Turret 80；取 WT Wiki infobox 基础名义值与炮塔正面；不含复合/附加装甲等效",
+   "confidence": "中高（WT Wiki infobox 基础值）"
+  },
+  "8": {
+   "front": 66.0,
+   "side": 47.3,
+   "rear": 14.3,
+   "turret": 55.0,
+   "class": "medium",
+   "ref_mm": {
+    "front": 60,
+    "side": 43,
+    "rear": 13,
+    "turret": 50
+   },
+   "source": "wt_wiki",
+   "source_variant": "BMP-3",
+   "source_url": "https://wiki.warthunder.com/BMP-3",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔正面；Hull 60/43/13，Turret 50；取 WT Wiki infobox 基础名义值与炮塔正面",
+   "confidence": "中高（WT Wiki infobox 基础值）"
+  },
+  "12": {
+   "front": 115.5,
+   "side": 88.0,
+   "rear": 55.0,
+   "turret": 198.0,
+   "class": "medium",
+   "ref_mm": {
+    "front": 105,
+    "side": 80,
+    "rear": 50,
+    "turret": 180
+   },
+   "source": "wt_wiki",
+   "source_variant": "T-90A（游戏内 T-90 的 WT 基础型）",
+   "source_url": "https://wiki.warthunder.com/T-90A",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔正面；Hull 105/80/50，Turret 180；取 WT Wiki infobox 基础值，不含 Kontakt-5 ERA/复合装甲等效",
+   "confidence": "中高（WT Wiki infobox 基础值）"
+  },
+  "20": {
+   "front": 13.2,
+   "side": 8.8,
+   "rear": 6.6,
+   "turret": 25.3,
+   "class": "light",
+   "ref_mm": {
+    "front": 12,
+    "side": 8,
+    "rear": 6,
+    "turret": 23
+   },
+   "source": "wt_wiki",
+   "source_variant": "BTR-80A",
+   "source_url": "https://wiki.warthunder.com/BTR-80A",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔正面；Hull 12/8/6，Turret 23；取 WT Wiki infobox 基础名义值与炮塔正面",
+   "confidence": "中高（WT Wiki infobox 基础值）"
+  },
+  "27": {
+   "front": 121.0,
+   "side": 88.0,
+   "rear": 44.0,
+   "turret": 137.5,
+   "class": "heavy",
+   "ref_mm": {
+    "front": 110,
+    "side": 80,
+    "rear": 40,
+    "turret": 125
+   },
+   "source": "wt_wiki",
+   "source_variant": "T-72A（游戏内 T-72 的 WT 基础型）",
+   "source_url": "https://wiki.warthunder.com/T-72A",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔正面；Hull 110/80/40，Turret 125；取 WT Wiki infobox 基础值，不含 T-72A(1983) 附加装甲",
+   "confidence": "中高（WT Wiki infobox 基础值）"
+  },
+  "28": {
+   "front": 5.5,
+   "side": 5.5,
+   "rear": 5.5,
+   "turret": 5.5,
+   "class": "soft",
+   "ref_mm": {
+    "front": 5,
+    "side": 5,
+    "rear": 5,
+    "turret": 5
+   },
+   "source": "wt_wiki",
+   "source_variant": "BM-13N",
+   "source_url": "https://wiki.warthunder.com/unit/ussr_bm_13n",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔正面；Hull 5/5/5，Turret 5/5/5；WT Wiki infobox 全 5mm；喷管区按 5mm",
+   "confidence": "中高（WT Wiki infobox 基础值）"
+  },
+  "29": {
+   "front": 193.6,
+   "side": 88.0,
+   "rear": 44.0,
+   "turret": 258.5,
+   "class": "heavy",
+   "ref_mm": {
+    "front": 176,
+    "side": 80,
+    "rear": 40,
+    "turret": 235
+   },
+   "source": "wt_wiki",
+   "source_variant": "T-90M",
+   "source_url": "https://wiki.warthunder.com/T-90M",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔正面；Hull 176/80/40，Turret 235；取 WT Wiki infobox 基础值，不含 Relikt ERA/复合等效",
+   "confidence": "中高（WT Wiki infobox 基础值）"
+  },
+  "30": {
+   "front": 146.3,
+   "side": 66.0,
+   "rear": 35.2,
+   "turret": 152.9,
+   "class": "heavy",
+   "ref_mm": {
+    "front": 133,
+    "side": 60,
+    "rear": 32,
+    "turret": 139
+   },
+   "source": "wt_wiki",
+   "source_variant": "M1A2 Abrams",
+   "source_url": "https://wiki.warthunder.com/M1A2_Abrams",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔正面；Hull 133/60/32，Turret 139；取 WT Wiki infobox 基础值，不含贫铀/复合装甲等效（贫铀仅炮塔颊）",
+   "confidence": "中高（WT Wiki infobox 基础值）"
+  },
+  "0": {
+   "front": 110.0,
+   "side": 88.0,
+   "rear": 49.5,
+   "turret": 165.0,
+   "class": "medium",
+   "ref_mm": {
+    "front": 100,
+    "side": 80,
+    "rear": 45,
+    "turret": 150
+   },
+   "source": "expert_panel",
+   "source_variant": "TANK（通用坦克）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中",
+   "consensus_note": "取 A 的车体值；炮塔 160 降到 150，与 AP150 边界对齐，避免整炮塔免疫"
+  },
+  "1": {
+   "front": 33.0,
+   "side": 22.0,
+   "rear": 13.2,
+   "turret": 11.0,
+   "class": "light",
+   "ref_mm": {
+    "front": 30,
+    "side": 20,
+    "rear": 12,
+    "turret": 10
+   },
+   "source": "expert_panel",
+   "source_variant": "APC（通用多用途车）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中",
+   "consensus_note": "取 A；不与 BTR 混为一个量级"
+  },
+  "2": {
+   "front": 5.5,
+   "side": 5.5,
+   "rear": 4.4,
+   "turret": 4.4,
+   "class": "soft",
+   "ref_mm": {
+    "front": 5,
+    "side": 5,
+    "rear": 4,
+    "turret": 4
+   },
+   "source": "expert_panel",
+   "source_variant": "TRUCK（卡车）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中",
+   "consensus_note": "驾驶室 5、货厢 4；炮塔区按车体薄板 4（本车无炮塔）"
+  },
+  "3": {
+   "front": 6.6,
+   "side": 5.5,
+   "rear": 4.4,
+   "turret": 4.4,
+   "class": "soft",
+   "ref_mm": {
+    "front": 6,
+    "side": 5,
+    "rear": 4,
+    "turret": 4
+   },
+   "source": "expert_panel",
+   "source_variant": "GRAD（BM-21 冰雹）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中",
+   "consensus_note": "取 A；比 BM-13N 的 5 略高反映 Ural 驾驶室"
+  },
+  "4": {
+   "front": 4.4,
+   "side": 2.2,
+   "rear": 2.2,
+   "turret": 2.2,
+   "class": "soft",
+   "ref_mm": {
+    "front": 4,
+    "side": 2,
+    "rear": 2,
+    "turret": 2
+   },
+   "source": "expert_panel",
+   "source_variant": "TECHNICAL（武装皮卡）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "高",
+   "consensus_note": "取 A/C 折中，车体正面 4 来自发动机盖/水箱"
+  },
+  "5": {
+   "front": 11.0,
+   "side": 6.6,
+   "rear": 4.4,
+   "turret": 6.6,
+   "class": "medium",
+   "ref_mm": {
+    "front": 10,
+    "side": 6,
+    "rear": 4,
+    "turret": 6
+   },
+   "source": "expert_panel",
+   "source_variant": "ARTILLERY（2S35 / M119 混编）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "低",
+   "consensus_note": "明确按模型尺寸而非名字定为卡车底盘级；炮塔区为火炮防盾 6"
+  },
+  "6": {
+   "front": 8.8,
+   "side": 4.4,
+   "rear": 4.4,
+   "turret": 4.4,
+   "class": "light",
+   "ref_mm": {
+    "front": 8,
+    "side": 4,
+    "rear": 4,
+    "turret": 4
+   },
+   "source": "expert_panel",
+   "source_variant": "HIND（Mi-24P）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中低",
+   "consensus_note": "只取钢板基础厚度；不把风挡玻璃算进整面"
+  },
+  "9": {
+   "front": 41.8,
+   "side": 33.0,
+   "rear": 22.0,
+   "turret": 27.5,
+   "class": "light",
+   "ref_mm": {
+    "front": 38,
+    "side": 30,
+    "rear": 20,
+    "turret": 25
+   },
+   "source": "expert_panel",
+   "source_variant": "BRADLEY（M2A3）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中",
+   "consensus_note": "取 A 基础值；B 的 45 高于公开基础板"
+  },
+  "10": {
+   "front": 5.5,
+   "side": 4.4,
+   "rear": 4.4,
+   "turret": 4.4,
+   "class": "soft",
+   "ref_mm": {
+    "front": 5,
+    "side": 4,
+    "rear": 4,
+    "turret": 4
+   },
+   "source": "expert_panel",
+   "source_variant": "AMMO TRUCK（弹药车）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中",
+   "consensus_note": "取 A；弹药殉爆由组件/弹药车规则体现，不靠加厚装甲"
+  },
+  "11": {
+   "front": 6.6,
+   "side": 5.5,
+   "rear": 4.4,
+   "turret": 4.4,
+   "class": "light",
+   "ref_mm": {
+    "front": 6,
+    "side": 5,
+    "rear": 4,
+    "turret": 4
+   },
+   "source": "expert_panel",
+   "source_variant": "RADAR TRUCK（雷达车）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "低",
+   "consensus_note": "车体取 6/5/4，炮塔区（雷达阵面）按 4 但明确可被摧毁"
+  },
+  "13": {
+   "front": 8.8,
+   "side": 6.6,
+   "rear": 6.6,
+   "turret": 4.4,
+   "class": "light",
+   "ref_mm": {
+    "front": 8,
+    "side": 6,
+    "rear": 6,
+    "turret": 4
+   },
+   "source": "expert_panel",
+   "source_variant": "SAM / AIR DEFENCE（防空车）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "低",
+   "consensus_note": "车体 8/6/6 参考 Pantsir；炮塔区取 4 作为回转座/设备护板，不给 0 以免出现“永不阻挡”"
+  },
+  "14": {
+   "front": 66.0,
+   "side": 44.0,
+   "rear": 33.0,
+   "turret": 22.0,
+   "class": "medium",
+   "ref_mm": {
+    "front": 60,
+    "side": 40,
+    "rear": 30,
+    "turret": 20
+   },
+   "source": "expert_panel",
+   "source_variant": "BRIDGE TANK（架桥坦克）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "低",
+   "consensus_note": "取 A；炮塔区为架桥机构 20"
+  },
+  "15": {
+   "front": 11.0,
+   "side": 6.6,
+   "rear": 4.4,
+   "turret": 5.5,
+   "class": "light",
+   "ref_mm": {
+    "front": 10,
+    "side": 6,
+    "rear": 4,
+    "turret": 5
+   },
+   "source": "expert_panel",
+   "source_variant": "APACHE（AH-64）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "低",
+   "consensus_note": "取 A；仅座舱正面高，侧面/尾梁薄"
+  },
+  "16": {
+   "front": 5.5,
+   "side": 4.4,
+   "rear": 4.4,
+   "turret": 4.4,
+   "class": "light",
+   "ref_mm": {
+    "front": 5,
+    "side": 4,
+    "rear": 4,
+    "turret": 4
+   },
+   "source": "expert_panel",
+   "source_variant": "BLACKHAWK（UH-60）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中",
+   "consensus_note": "取 A；WT 文本明确“armour protection very limited”"
+  },
+  "17": {
+   "front": 11.0,
+   "side": 7.7,
+   "rear": 5.5,
+   "turret": 7.7,
+   "class": "light",
+   "ref_mm": {
+    "front": 10,
+    "side": 7,
+    "rear": 5,
+    "turret": 7
+   },
+   "source": "expert_panel",
+   "source_variant": "MT-LB",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中",
+   "consensus_note": "取 A；不使用 12（倾角不在本表折算）"
+  },
+  "18": {
+   "front": 88.0,
+   "side": 66.0,
+   "rear": 44.0,
+   "turret": 33.0,
+   "class": "medium",
+   "ref_mm": {
+    "front": 80,
+    "side": 60,
+    "rear": 40,
+    "turret": 30
+   },
+   "source": "expert_panel",
+   "source_variant": "TOS-1A",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "低",
+   "consensus_note": "取 A，明确低于 T-72A；炮塔区为发射箱 30"
+  },
+  "19": {
+   "front": 15.4,
+   "side": 15.4,
+   "rear": 15.4,
+   "turret": 8.8,
+   "class": "light",
+   "ref_mm": {
+    "front": 14,
+    "side": 14,
+    "rear": 14,
+    "turret": 8
+   },
+   "source": "expert_panel",
+   "source_variant": "STRYKER（M1130）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中低",
+   "consensus_note": "取 A；四区均为基础 14mm 左右，炮塔区为 RWS 8"
+  },
+  "21": {
+   "front": 19.8,
+   "side": 11.0,
+   "rear": 8.8,
+   "turret": 8.8,
+   "class": "light",
+   "ref_mm": {
+    "front": 18,
+    "side": 10,
+    "rear": 8,
+    "turret": 8
+   },
+   "source": "expert_panel",
+   "source_variant": "KOZAK（MRAP）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "低",
+   "consensus_note": "取 A"
+  },
+  "22": {
+   "front": 27.5,
+   "side": 17.6,
+   "rear": 13.2,
+   "turret": 8.8,
+   "class": "light",
+   "ref_mm": {
+    "front": 25,
+    "side": 16,
+    "rear": 12,
+    "turret": 8
+   },
+   "source": "expert_panel",
+   "source_variant": "MAXXPRO（MRAP）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "低",
+   "consensus_note": "取 A"
+  },
+  "23": {
+   "front": 3.3,
+   "side": 2.2,
+   "rear": 2.2,
+   "turret": 2.2,
+   "class": "soft",
+   "ref_mm": {
+    "front": 3,
+    "side": 2,
+    "rear": 2,
+    "turret": 2
+   },
+   "source": "expert_panel",
+   "source_variant": "JEEP（4X4）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "高",
+   "consensus_note": "取 A"
+  },
+  "24": {
+   "front": 5.5,
+   "side": 4.4,
+   "rear": 3.3,
+   "turret": 3.3,
+   "class": "soft",
+   "ref_mm": {
+    "front": 5,
+    "side": 4,
+    "rear": 3,
+    "turret": 3
+   },
+   "source": "expert_panel",
+   "source_variant": "EXCAVATOR（DIGGER 挖掘机）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "高",
+   "consensus_note": "取 A"
+  },
+  "25": {
+   "front": 11.0,
+   "side": 6.6,
+   "rear": 4.4,
+   "turret": 6.6,
+   "class": "light",
+   "ref_mm": {
+    "front": 10,
+    "side": 6,
+    "rear": 4,
+    "turret": 6
+   },
+   "source": "expert_panel",
+   "source_variant": "UGV（地面无人车）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中低",
+   "consensus_note": "取 A；炮塔区为传感器/武器站 6"
+  },
+  "26": {
+   "front": 5.5,
+   "side": 4.4,
+   "rear": 4.4,
+   "turret": 4.4,
+   "class": "soft",
+   "ref_mm": {
+    "front": 5,
+    "side": 4,
+    "rear": 4,
+    "turret": 4
+   },
+   "source": "expert_panel",
+   "source_variant": "SCUD（飞毛腿发射车）",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "中",
+   "consensus_note": "取 A"
+  },
+  "31": {
+   "front": 11.0,
+   "side": 5.5,
+   "rear": 4.4,
+   "turret": 5.5,
+   "class": "light",
+   "ref_mm": {
+    "front": 10,
+    "side": 5,
+    "rear": 4,
+    "turret": 5
+   },
+   "source": "expert_panel",
+   "source_variant": "KA-52",
+   "source_url": "crew/data/armor_experts.md",
+   "source_date": "2026-12-16",
+   "zone_notes": "front/side/rear=车体正面/侧面/后面；turret=炮塔或上部战斗室正面；ref_mm 为专家共识基础厚度（mm），未计复合/ERA/附加装甲等效",
+   "confidence": "低",
+   "consensus_note": "取 A"
+  }
+ }
+}
