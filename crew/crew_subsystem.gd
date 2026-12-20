@@ -9,7 +9,7 @@ extends Node
 #       难度非“原版”、Realism+ 设置 crew_refinement=true）；联机/未知版本/原版难度/关闭时完全退回原版行为。
 # 旧独立模组冲突：若 mods/crew_refinement 仍存在则自动停用本子系统并记录警告，避免两套乘员逻辑同时注入。
 
-const MOD_VERSION := "2.10.0"
+const MOD_VERSION := "2.10.2"
 const CREW_SRC_VERSION := "1.0.1"
 const EXPECTED_GAME_VERSION := "0.1.250"   # 最近完整自测版本；运行时接受同 major.minor 的构建
 const EXPECTED_ENGINE := "4.7.1"

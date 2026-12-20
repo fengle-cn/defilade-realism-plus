@@ -5,18 +5,31 @@ extends Node
 ## 依赖：Crew 子系统注入 shell_refined/rocket_refined/vehicle_refined（crew_refinement 关闭时仍可为弹药单独注入）。
 ## 门控：ammo_system 开启 且 难度≠原版；单机/联机房主完整启用；联机客户端只读房主快照（不本地扣弹/不本地自动选弹）。
 ## 数据：ammo/ammo_table.json（相对 mod 目录，经 api.load_json 读取）。
+## v2.10.1 弹种平衡（协议保持 4，不改 net/）：
+##   穿深统一换算：game_pen = through × consts.pen_scale(0.315)；壳弹 shell_armour_k = game_pen / shell_armour(150)，
+##   火箭/ATGM rocket_armour = game_pen，均在 _make_spec() 运行时写入 spec（表内只存 WT 原始 pen_mm/through）。
+##   AI 选弹：MBT/重甲→最高穿深 APFSDS/AP；轻甲/软皮→默认 AP 优先（用尽或无法有效击穿再回退高档 AP）；
+##   步兵→HE/HEI 优先，其次 HEAT/ATGM，再到 AP（M1028 Canister 不主动选）；空中→仅实际载具目标为空中单位时套用，
+##   不再用 _mg_air 强行切弹，无匹配弹种时显式保持当前可用弹种；无目标显式保持当前可用弹种。
+##   手动覆盖：即使 ammo_auto_player=true，玩家手动选弹（Alt+V/点击/select_index_local）后下一发以手动选择为准，
+##   发射一次后清除覆盖恢复自动；ammo_auto_player=false 时全程手动。
 ## v2.10.0 增补（1A，版本号不变，协议保持 4）：
 ##   1A.2 get_rows() 增加 reload_eff（最终装填秒数，与实际开火同一公式）；联机客户端取房主 KIND_AMMO 快照携带的权威值；
 ##   1A.3 Realism+ 专用老兵装填系数 VET_RELOAD_MUL（最高档 10/13≈0.76923，参考 WT 王牌车组），不改游戏本体 Veterancy.GUN_RELOAD_MUL。
 
 const TABLE_REL := "ammo/ammo_table.json"
+const ARMOR_TABLE_REL := "crew/data/armor_table.json"
 const SLOT_KEYS := ["shell", "tow"]
 const SLOT_ID := {"shell": 0, "tow": 1}
 # 目标载具类别（与 main.gd 的 CLASS_* 同源）
-const CLASS_ARMORED := [0, 7, 12, 27, 29, 30, 1, 8, 9, 17, 19, 20]
-const CLASS_LIGHT := [2, 3, 4, 5, 10, 11, 13, 14, 18, 21, 22, 23, 24, 25, 26, 28]
+# v2.10.1：MBT/重甲（用最高穿深 AP）与轻甲（IFV/APC/Stryker 等，默认 AP 优先）分开
+const CLASS_HEAVY := [0, 7, 12, 27, 29, 30]
+const CLASS_LIGHT_ARMOR := [1, 8, 9, 17, 19, 20]
+const CLASS_SOFT := [2, 3, 4, 5, 10, 11, 13, 14, 18, 21, 22, 23, 24, 25, 26, 28]
 const CLASS_AIR := [6, 15, 16, 31]
 const AP_CLASSES := ["APFSDS", "APDS", "AP"]
+const PEN_SCALE_DEFAULT := 0.315
+const SHELL_ARMOUR_DEFAULT := 150.0
 # v2.10.0（1A.3）：Realism+ 专用老兵装填系数（下标=车组等级 0..4，人工装填专用；自动装填不吃此系数）。
 # 最高档 10/13≈0.76923：WT 基础→王牌比例（Leopard 2A7V 7.8→6.0、M1A2 6.5→5.0、M2A3 TOW 13→10 均≈0.769）；
 # 低等级从 1.0 单调递进到该值；与 Realism+ 乘员倍率各乘一次，满员最高老兵最终≈0.769×基础（不叠到 0.75 以下）。
@@ -33,13 +46,17 @@ var _states: Dictionary = {}
 var _pending_shell: Dictionary = {}
 var _pending_tow: Dictionary = {}
 var _t := 0.0
+var _pen_scale := PEN_SCALE_DEFAULT
+var _shell_armour := SHELL_ARMOUR_DEFAULT
+var _armor_front: Dictionary = {}     # kind(str) -> 车体正面基础名义装甲（游戏单位；仅用于“默认 AP 是否有效击穿”判断）
 var _diag := {"shots": 0, "tow": 0, "fallbacks": 0, "empty": 0, "sync_resets": 0,
-	"auto": 0, "client_apply": 0, "blocked": 0}
+	"auto": 0, "manual": 0, "client_apply": 0, "blocked": 0}
 
 # 测试/自测用
 var gate_override := -1        # -1=按门控；0=强制关；1=强制开
 var cfg_override: Dictionary = {}
 var role_override := -1        # -1=按宿主；0=单机；1=联机房主；2=联机客户端
+var armor_front_override: Dictionary = {}   # 仅测试：kind(str) -> front，覆盖装甲表正面值
 var _local_defaults := {"ammo_system": true, "difficulty": "平衡",
 	"ammo_auto_ai": true, "ammo_auto_player": false}
 
@@ -54,10 +71,12 @@ func setup(p_host, p_api) -> void:
 	if api != null and api.has_method("load_json"):
 		data = api.load_json(TABLE_REL, {})
 	init_runtime(data)
+	if api != null and api.has_method("load_json"):
+		load_armor_table(api.load_json(ARMOR_TABLE_REL, {}))
 	if api != null and api.has_method("log_info"):
-		api.log_info("[ammo] ammo_table loaded: schema=%s ver=%s ammo=%d vehicles=%d active=%s role=%d" % [
+		api.log_info("[ammo] ammo_table loaded: schema=%s ver=%s ammo=%d vehicles=%d active=%s role=%d pen_scale=%.3f armor_entries=%d" % [
 			str(table.get("schema", "?")), str(table.get("version", "?")),
-			ammo_defs.size(), veh_defs.size(), str(is_active()), _mp_role()])
+			ammo_defs.size(), veh_defs.size(), str(is_active()), _mp_role(), _pen_scale, _armor_front.size()])
 	set_process(true)
 
 
@@ -65,6 +84,15 @@ func init_runtime(data) -> void:
 	table = data if data is Dictionary else {}
 	ammo_defs = table.get("ammo", {}) if table.get("ammo", null) is Dictionary else {}
 	veh_defs = table.get("vehicles", {}) if table.get("vehicles", null) is Dictionary else {}
+	var consts = table.get("consts", {})
+	if consts is Dictionary:
+		_pen_scale = float((consts as Dictionary).get("pen_scale", PEN_SCALE_DEFAULT))
+		_shell_armour = maxf(1.0, float((consts as Dictionary).get("shell_armour", SHELL_ARMOUR_DEFAULT)))
+	else:
+		_pen_scale = PEN_SCALE_DEFAULT
+		_shell_armour = SHELL_ARMOUR_DEFAULT
+	if _pen_scale <= 0.0:
+		_pen_scale = PEN_SCALE_DEFAULT
 	_def_keys = ammo_defs.keys()
 	_enabled = not ammo_defs.is_empty() and not veh_defs.is_empty()
 	_states.clear()
@@ -72,6 +100,28 @@ func init_runtime(data) -> void:
 	_pending_tow.clear()
 	if not _enabled and api != null and api.has_method("log_warn"):
 		api.log_warn("[ammo] ammo_table.json 缺失或为空，弹药模块停用")
+
+
+## v2.10.1：读取装甲表车体正面基础名义装甲（游戏单位；只读 front，不读 armor_k/armor_scale）
+func load_armor_table(data) -> void:
+	_armor_front.clear()
+	if not (data is Dictionary):
+		return
+	var ent = (data as Dictionary).get("entries", {})
+	if not (ent is Dictionary):
+		return
+	for k in (ent as Dictionary).keys():
+		var e = (ent as Dictionary)[k]
+		if e is Dictionary and (e as Dictionary).has("front"):
+			_armor_front[str(k)] = float((e as Dictionary).get("front", 0.0))
+
+
+func pen_scale() -> float:
+	return _pen_scale
+
+
+func shell_armour_ref() -> float:
+	return _shell_armour
 
 
 func _log(msg: String) -> void:
@@ -328,11 +378,12 @@ func ensure_state(v) -> Dictionary:
 			var tt := _slot_totals(v, slot_name)
 			var total: int = int(tt[0]) if int(tt[0]) >= 0 else basis
 			var mx: int = int(tt[1]) if int(tt[1]) >= 0 else basis
+			var dflt := str(sd.get("default", ""))
 			var sl := {"hook": hook, "ids": ids, "weights": weights, "basis": basis,
 				"counts": distribute(total, weights), "maxes": distribute(mx, weights), "selected": 0,
+				"default_id": dflt, "manual_override": false,
 				"reload_s": reloads, "reload_mode": modes, "reload_source": srcs,
 				"shots": 0, "ver": 0}
-			var dflt := str(sd.get("default", ""))
 			sl["selected"] = ids.find(dflt) if dflt != "" else 0
 			if int(sl["selected"]) < 0:
 				sl["selected"] = 0
@@ -418,6 +469,15 @@ func _through_of(id: String) -> float:
 	return 0.0
 
 
+## v2.10.1：游戏内统一穿深 = WT 原始 through × pen_scale（单一换算常量）
+func _game_pen_of(id: String) -> float:
+	return _through_of(id) * _pen_scale
+
+
+func game_pen_of(id: String) -> float:
+	return _game_pen_of(id)
+
+
 func _first_valid(arr: Array):
 	for x in arr:
 		if x != null and is_instance_valid(x):
@@ -436,7 +496,7 @@ func _pick_classes(sl: Dictionary, classes: Array) -> String:
 
 
 func _pick_armored(sl: Dictionary) -> String:
-	# 装甲目标：最高穿深的 APFSDS/APDS/AP；同穿深取表中靠前者；无则按表顺序回退 HEAT/ATGM/HE
+	# MBT/重甲目标：最高穿深的 APFSDS/APDS/AP（按 game_pen 比较）；同穿深取表中靠前者；无则按表顺序回退 HEAT/ATGM/HE
 	var ids: Array = sl["ids"]
 	var counts: Array = sl["counts"]
 	var best := -1
@@ -446,36 +506,79 @@ func _pick_armored(sl: Dictionary) -> String:
 			continue
 		if not (str(_class_of(str(ids[i]))) in AP_CLASSES):
 			continue
-		var thr := _through_of(str(ids[i]))
+		var thr := _game_pen_of(str(ids[i]))
 		if thr > best_thr + 1e-6:
 			best = i
 			best_thr = thr
 	if best >= 0:
 		return str(ids[best])
-	return _pick_classes(sl, ["HEAT", "ATGM", "HEATFS", "HE", "Canister"])
+	return _pick_classes(sl, ["HEAT", "ATGM", "HEATFS", "HE"])
+
+
+## v2.10.1：当前可用弹种（当前所选仍有余量则取之，否则按表顺序取第一个有余量的）；全空返回 ""
+func _current_valid(sl: Dictionary) -> String:
+	var ids: Array = sl["ids"]
+	var counts: Array = sl["counts"]
+	var sel: int = int(sl.get("selected", 0))
+	if sel >= 0 and sel < ids.size() and int(counts[sel]) > 0:
+		return str(ids[sel])
+	for i in range(ids.size()):
+		if int(counts[i]) > 0:
+			return str(ids[i])
+	return ""
+
+
+## v2.10.1：默认 AP 是否“能有效击穿”目标（0° 对目标车体正面基础名义装甲；无装甲数据时按可击穿处理）
+func _ap_effective_for(aid: String, tgt) -> bool:
+	if tgt == null or not is_instance_valid(tgt):
+		return true
+	var k := str(int(_pget(tgt, "kind", -1)))
+	var front := 0.0
+	if armor_front_override.has(k):
+		front = float(armor_front_override[k])
+	elif _armor_front.has(k):
+		front = float(_armor_front[k])
+	if front <= 0.0:
+		return true
+	return _game_pen_of(aid) >= front
+
+
+## v2.10.1：轻甲（IFV/APC/Stryker 等）/软皮目标——优先该槽默认 AP，不遇轻甲就消耗顶级弹；
+## 默认 AP 用尽或无法有效击穿时再回退高档 AP（最高穿深），无 AP 时按 _pick_armored 的回退顺序。
+func _pick_light(sl: Dictionary, tgt) -> String:
+	var ids: Array = sl["ids"]
+	var counts: Array = sl["counts"]
+	var dflt := str(sl.get("default_id", ""))
+	if dflt != "" and (str(_class_of(dflt)) in AP_CLASSES):
+		var di: int = ids.find(dflt)
+		if di >= 0 and int(counts[di]) > 0 and _ap_effective_for(dflt, tgt):
+			return dflt
+	var hi := _pick_armored(sl)
+	if hi != "":
+		return hi
+	return _current_valid(sl)
 
 
 func _auto_choice(v, sl: Dictionary) -> String:
-	# 返回目标对应的弹种 id；"" 表示保持当前选择（无目标/空中无合适弹种/未知类别）
-	var tgt_air = _first_valid([v.get("_mg_air")])
-	if tgt_air != null:
-		# 空中目标：优先专用防空弹/高爆；无合适弹种保持
-		return _pick_classes(sl, ["SAM", "AA", "HEI", "HE"])
+	# v2.10.1：返回目标对应的可用弹种 id；槽全空返回 ""。无目标/无匹配弹种时显式返回当前可用弹种（保持当前弹种），
+	# 不再用 "" 让调用方沿用旧弹；只有实际载具目标 kind ∈ CLASS_AIR 才套对空规则（不再看 _mg_air）。
 	var tgt_veh = _first_valid([v.get("attack_hull"), v.get("_ifv_hull"), v.get("_auto_hull")])
 	var tgt_man = _first_valid([v.get("attack_man"), v.get("_target"), v.get("_mg_target")])
 	if tgt_veh != null:
 		var k: int = int(_pget(tgt_veh, "kind", -1))
 		if k in CLASS_AIR:
-			# 空中目标：优先专用防空弹/高爆；无合适弹种保持
-			return _pick_classes(sl, ["SAM", "AA", "HEI", "HE"])
-		if k in CLASS_ARMORED:
+			# 空中目标：优先专用防空弹/高爆；无匹配弹种显式保持当前可用弹种
+			var aa := _pick_classes(sl, ["SAM", "AA", "HEI", "HE"])
+			return aa if aa != "" else _current_valid(sl)
+		if k in CLASS_HEAVY:
 			return _pick_armored(sl)
-		if k in CLASS_LIGHT:
-			return _pick_classes(sl, ["HEAT", "ATGM", "HEATFS", "HE"])
-		return ""
+		# 轻甲/软皮：默认 AP 优先，用尽或无法有效击穿再回退高档
+		return _pick_light(sl, tgt_veh)
 	if tgt_man != null:
-		return _pick_classes(sl, ["HE", "HEI", "HEAT", "HEATFS", "ATGM", "APFSDS", "APDS", "AP"])
-	return ""
+		# 步兵：HE 优先，其次 HEI，再到 HEAT/ATGM，最后 AP（M1028 Canister 不在列表内，不强迫 AI 使用）
+		var inf := _pick_classes(sl, ["HE", "HEI", "HEAT", "HEATFS", "ATGM", "APFSDS", "APDS", "AP"])
+		return inf if inf != "" else _current_valid(sl)
+	return _current_valid(sl)
 
 
 func _choose_for_shot(v, sl: Dictionary) -> int:
@@ -485,6 +588,17 @@ func _choose_for_shot(v, sl: Dictionary) -> int:
 		return -1
 	var is_player: bool = bool(v.get("player"))
 	var use_auto: bool = bool(_cfg("ammo_auto_player", false)) if is_player else bool(_cfg("ammo_auto_ai", true))
+	if use_auto and bool(sl.get("manual_override", false)):
+		# v2.10.1：玩家手动选弹覆盖——下一发必须以手动选择为准（不立即被 AI 规则改回），发射一次后清除覆盖
+		sl["manual_override"] = false
+		var sel0: int = int(sl.get("selected", 0))
+		if sel0 >= 0 and sel0 < ids.size() and int(counts[sel0]) > 0:
+			_diag["manual"] = int(_diag["manual"]) + 1
+			_log("玩家手动覆盖 -> %s（本发后恢复自动）" % str(ids[sel0]))
+			return sel0
+	if not use_auto:
+		# 全程手动：清除历史覆盖标记，避免之后开启自动选弹时残留
+		sl["manual_override"] = false
 	if use_auto:
 		var want := _auto_choice(v, sl)
 		if want != "":
@@ -516,6 +630,13 @@ func _make_spec(sl: Dictionary, idx: int, slot_name: String, state: String) -> D
 	spec["reload_s"] = float((sl.get("reload_s", []) as Array)[idx]) if idx < (sl.get("reload_s", []) as Array).size() else 0.0
 	spec["reload_mode"] = str((sl.get("reload_mode", []) as Array)[idx]) if idx < (sl.get("reload_mode", []) as Array).size() else "manual"
 	spec["reload_source"] = str((sl.get("reload_source", []) as Array)[idx]) if idx < (sl.get("reload_source", []) as Array).size() else ""
+	# v2.10.1：统一穿深换算（运行时唯一来源）——表内 pen_mm/through 为 WT 原始数据，不改写；
+	# 游戏内穿深 game_pen = through × pen_scale；壳弹 shell_armour_k = game_pen / shell_armour(150)；
+	# 火箭/ATGM rocket_armour = game_pen。HE/HEI/Canister 同样走该路径（HE 爆炸定位主要靠 blast_k）。
+	var gp: float = _through_of(aid) * _pen_scale
+	spec["game_pen"] = gp
+	spec["shell_armour_k"] = gp / _shell_armour
+	spec["rocket_armour"] = gp
 	return spec
 
 
@@ -713,6 +834,8 @@ func select_index_local(v, slot_name: String, idx: int) -> bool:
 	if int(sl["selected"]) != idx:
 		sl["selected"] = idx
 		sl["ver"] = int(sl.get("ver", 0)) + 1
+	# v2.10.1：手动选弹标记——即使 ammo_auto_player=true，下一发也以本次手动选择为准（发射一次后清除）
+	sl["manual_override"] = true
 	return true
 
 
@@ -932,6 +1055,7 @@ func net_apply_vehicle(v, d: Dictionary, _full: bool = false) -> void:
 		sl["reload_source"] = srcs
 		sl["reload_eff"] = reffs
 		sl["selected"] = clampi(int(rec.get("selected", 0)), 0, ids.size() - 1)
+		sl["manual_override"] = false
 		sl["shots"] = int(rec.get("shots", 0))
 		sl["ver"] = int(rec.get("ver", 0))
 		st["player"] = (int(rec.get("flags", 0)) & 1) != 0

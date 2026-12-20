@@ -64,6 +64,8 @@ func run(p_core) -> void:
 	_test_ammo_v290()
 	_test_ammo_1a_v2100()
 	_test_koh_ui_v290()
+	_test_font_size_v2101()
+	await _test_v2102()
 	Veterancy.enabled = _veterancy_was
 	for v in _veh_list:
 		if is_instance_valid(v):
@@ -2660,7 +2662,8 @@ func _test_ammo_v290() -> void:
 	check("AMMO.gate_fire_shell", str(spec.get("id", "")) == "3BM60" and absf(float(spec.get("reload_s", 0.0)) - 7.0) < 0.001, str(spec))
 	gate.call("ammo_set_pending_shell", v, spec)
 	var got: Dictionary = gate.call("ammo_on_shell_launch", null, v)
-	check("AMMO.gate_shell_launch_pending", str(got.get("id", "")) == "3BM60" and absf(float(got.get("shell_armour_k", 0.0)) - 4.25) < 0.001, str(got))
+	# v2.10.1：3BM60 game_pen = 638.0 × 0.315 = 200.97 → shell_armour_k = 200.97 / 150 = 1.3398
+	check("AMMO.gate_shell_launch_pending", str(got.get("id", "")) == "3BM60" and absf(float(got.get("shell_armour_k", 0.0)) - 200.97 / 150.0) < 0.001, str(got))
 	var rt7: float = float(gate.call("ammo_reload_for", v, spec, 1.0))
 	check("AMMO.gate_auto_reload_7s", absf(rt7 - 7.0) < 0.001, str(rt7))
 	# 人工装填 + 乘员倍率：M1A2 6.5s × Realism+ 老兵系数(crew_grade=1→0.945) × cr 1.2（v2.10.0 起不再用原版 0.97）
@@ -2867,15 +2870,16 @@ func _test_koh_ui_v290() -> void:
 	check("KOHUI.block_action", txt.find("行动：") >= 0 and txt.find("失能") >= 0 and txt.find("无法移动") >= 0 and txt.find("需担架") >= 0 and txt.find("断臂1") >= 0 and txt.find("断腿1") >= 0, txt)
 	check("KOHUI.block_evac", txt.find("后送：担架→帐篷") >= 0 and txt.find("stretcher_wait") >= 0 and txt.find("受阻") >= 0, txt)
 	check("KOHUI.block_triage", txt.find("分诊：外科/医院") >= 0 and txt.find("policy=triage_v2") >= 0 and txt.find("tier=2") >= 0, txt)
-	# 3) 步兵面板完整块：不重复两套“伤势”，保留接管含义，总行数 ≤ 16
+	# 3) 步兵面板完整块（v2.10.1：koh1 接管时不再追加“伤势：由断肢接管”“状态：由断肢接管”固定行，只保留 koh1 动态行+压力/老兵）
 	var d: Dictionary = ui.call("status_lines", s)
 	var urows: Array = d.get("rows", [])
 	var utxt := _koh_rows_text(urows)
-	check("KOHUI.ui_first_row", urows.size() >= 8 and str((urows[0] as Dictionary).get("text", "")) == "伤势：由断肢接管", utxt)
+	check("KOHUI.ui_first_row", urows.size() >= 7 and str((urows[0] as Dictionary).get("text", "")).begins_with("断肢：左腿已断 · 右腿贯穿伤2 · 出血1.5"), utxt)
 	check("KOHUI.ui_koh_block_shown", utxt.find("断肢：左腿已断") >= 0 and utxt.find("行动：") >= 0 and utxt.find("后送：担架→帐篷") >= 0 and utxt.find("分诊：外科/医院") >= 0, utxt)
-	check("KOHUI.ui_single_wound_section", utxt.count("伤势：") == 1 and utxt.find("流血") < 0, utxt)
-	check("KOHUI.ui_keeps_stress_vet_state", utxt.find("压力：") >= 0 and utxt.find("老兵：") >= 0 and utxt.find("状态：由断肢接管") >= 0, utxt)
+	check("KOHUI.ui_no_takeover_rows", utxt.find("伤势：") < 0 and utxt.find("状态：") < 0 and utxt.find("由断肢接管") < 0 and utxt.find("流血") < 0, utxt)
+	check("KOHUI.ui_keeps_stress_vet", utxt.find("压力：") >= 0 and utxt.find("老兵：") >= 0, utxt)
 	check("KOHUI.ui_rows_within_capacity", urows.size() <= 16, str(urows.size()))
+	check("KOHUI.ui_rows_count_8", urows.size() == 8, str(urows.size()))
 	# 4) lines 最多 3 行 + 疾病/感染原样显示
 	fk.med[sid] = {"lines": ["感染（脓毒症风险）", "第二行原样", "第三行原样", "第四行应截断"], "warn": true}
 	fk.triage[sid] = {"need": "rehab", "policy": "p1", "tier": 1}
@@ -2897,16 +2901,35 @@ func _test_koh_ui_v290() -> void:
 	check("KOHUI.block_downed", txt.find("行动：") >= 0 and txt.find("倒地") >= 0 and txt.find("后送：战地急救") >= 0, txt)
 	d = ui.call("status_lines", s)
 	utxt = _koh_rows_text(d.get("rows", []))
-	check("KOHUI.ui_downed_state", utxt.find("由断肢接管（倒地）") >= 0, utxt)
+	# v2.10.1：不再显示“状态：由断肢接管（倒地）”固定行；行动/倒地由 koh1 动态行给出
+	check("KOHUI.ui_downed_state", utxt.find("由断肢接管") < 0 and utxt.find("状态：") < 0 and utxt.find("行动：") >= 0 and utxt.find("倒地") >= 0, utxt)
 	s.set("downed", false)
+	# 5b) v2.10.1：koh1 无伤情记录时仍显示“KOH1：无伤情记录”+压力/老兵，不空白，也不回退到“伤势/状态：由断肢接管”
+	fk.incap = {}
+	fk.triage = {}
+	fk.med = {"lines": [], "warn": false}
+	rows = _core.call("_koh_status_rows", s)
+	check("KOHUI.block_empty_fallback", rows.size() == 1 and str((rows[0] as Dictionary).get("text", "")) == "KOH1：无伤情记录", _koh_rows_text(rows))
+	d = ui.call("status_lines", s)
+	urows = d.get("rows", [])
+	utxt = _koh_rows_text(urows)
+	check("KOHUI.ui_empty_koh_rows", urows.size() == 3 and str((urows[0] as Dictionary).get("text", "")) == "KOH1：无伤情记录" and utxt.find("压力：") >= 0 and utxt.find("老兵：") >= 0 and utxt.find("由断肢接管") < 0, utxt)
+	# 5c) 恢复伤情夹具，供后续 UNSUPPORTED/客户端未同步检查
+	fk.incap[sid] = {"alive": true, "downed": false, "incapacitated": true, "incap": true, "mobile": false,
+		"requires_stretcher": true, "arms_lost": 1, "legs_lost": 1, "evac_tier": 2,
+		"evac_state": "stretcher_wait", "blocked": true}
+	fk.med[sid] = {"lines": ["左腿已断 · 右腿贯穿伤2 · 出血1.5"], "warn": false}
+	fk.triage[sid] = {"need": "surgery", "policy": "triage_v2", "tier": 2}
 	# 6) UNSUPPORTED
 	koh.set("forced_state", 2)
 	koh.call("refresh")
 	rows = _core.call("_koh_status_rows", s)
 	check("KOHUI.unsupported_block", rows.size() == 1 and str((rows[0] as Dictionary).get("text", "")).find("KOH1：已启用但接口不可识别（Realism+ 已让位物理层）") >= 0, _koh_rows_text(rows))
 	d = ui.call("status_lines", s)
-	utxt = _koh_rows_text(d.get("rows", []))
-	check("KOHUI.unsupported_ui", utxt.find("伤势：由断肢接管") >= 0 and utxt.find("KOH1：已启用但接口不可识别") >= 0, utxt)
+	urows = d.get("rows", [])
+	utxt = _koh_rows_text(urows)
+	# v2.10.1：UNSUPPORTED 兼容提示行不变；不再追加“伤势/状态：由断肢接管”固定行
+	check("KOHUI.unsupported_ui", urows.size() == 3 and utxt.find("KOH1：已启用但接口不可识别（Realism+ 已让位物理层）") >= 0 and utxt.find("压力：") >= 0 and utxt.find("老兵：") >= 0 and utxt.find("由断肢接管") < 0, utxt)
 	# 7) 联机客户端未同步
 	koh.set("forced_state", 1)
 	koh.set("obj_override", fk)
@@ -2919,6 +2942,10 @@ func _test_koh_ui_v290() -> void:
 		mp.set("role_override", 2)
 	rows = _core.call("_koh_status_rows", s)
 	check("KOHUI.client_unsynced", rows.size() == 1 and str((rows[0] as Dictionary).get("text", "")) == "KOH1：未同步（以房主为准）", _koh_rows_text(rows))
+	d = ui.call("status_lines", s)
+	urows = d.get("rows", [])
+	utxt = _koh_rows_text(urows)
+	check("KOHUI.client_unsynced_ui", urows.size() == 3 and utxt.find("KOH1：未同步（以房主为准）") >= 0 and utxt.find("由断肢接管") < 0 and utxt.find("压力：") >= 0, utxt)
 	if mp != null:
 		mp.set("role_override", saved_role)
 	# 8) ABSENT：完全不显示 koh1 行，且切换后立即不残留旧行
@@ -2941,3 +2968,633 @@ func _test_koh_ui_v290() -> void:
 	koh.set("obj_override", null)
 	koh.call("refresh")
 	_rp_free()
+
+
+# ===========================================================================
+# v2.10.1：界面字体大小倍率（其它设置子页 + ui/font_size.gd 运行时控制器）
+# ===========================================================================
+
+func _find_btn_text(box, text: String) -> Button:
+	if box == null or not is_instance_valid(box):
+		return null
+	for c in box.get_children():
+		if c is Button and (c as Button).text == text:
+			return c as Button
+		if c is Container:
+			var r := _find_btn_text(c, text)
+			if r != null:
+				return r
+	return null
+
+
+func _find_label_text(box, text: String) -> bool:
+	if box == null or not is_instance_valid(box):
+		return false
+	for c in box.get_children():
+		if c is Label and (c as Label).text == text:
+			return true
+		if c is Container and _find_label_text(c, text):
+			return true
+	return false
+
+
+func _test_font_size_v2101() -> void:
+	var api = gate.get("api")
+	var ctrl = _core.get("_font_size")
+	if ctrl == null or not is_instance_valid(ctrl):
+		_core.call("_start_font_size")
+		ctrl = _core.get("_font_size")
+	check("FONT.ctrl_ready", ctrl != null and is_instance_valid(ctrl), str(ctrl))
+	if ctrl == null or not is_instance_valid(ctrl):
+		return
+	var saved_scale = api.get_setting("ui_font_scale", 1.0)
+	# 1) 设置注册：float / 默认 1.0 / 范围 0.8–1.5 / 步长 0.05 / 标签
+	var se = api.get_se()
+	var rs = se.get("registered_settings")
+	var mine: Array = rs.get("realism_plus", []) if rs is Dictionary else []
+	var spec := {}
+	for s in mine:
+		if s is Dictionary and str(s.get("key", "")) == "ui_font_scale":
+			spec = s
+	check("FONT.setting_registered", not spec.is_empty() and str(spec.get("type", "")) == "float"
+		and absf(float(spec.get("default", -1.0)) - 1.0) < 1e-6
+		and absf(float(spec.get("min", 0.0)) - 0.8) < 1e-6
+		and absf(float(spec.get("max", 0.0)) - 1.5) < 1e-6
+		and absf(float(spec.get("step", 0.0)) - 0.05) < 1e-6
+		and str(spec.get("label", "")) == "界面字体大小倍率（0.8–1.5×）"
+		and str(spec.get("description", "")).find("1.0") >= 0 and str(spec.get("description", "")).find("恢复默认") >= 0, str(spec))
+	# 2) 默认 1.0：无新覆盖、等价原值
+	api.set_setting("ui_font_scale", 1.0)
+	ctrl.call("set_scale", 1.0)
+	var root := Control.new()
+	root.name = "RPFontTestRoot"
+	add_child(root)
+	var la := Label.new()
+	la.add_theme_font_size_override("font_size", 20)
+	root.add_child(la)
+	var lb := Label.new()
+	root.add_child(lb)
+	var lb_base: int = lb.get_theme_font_size("font_size")
+	var btn := Button.new()
+	btn.add_theme_font_size_override("font_size", 12)
+	root.add_child(btn)
+	var rtl := RichTextLabel.new()
+	rtl.add_theme_font_size_override("normal_font_size", 20)
+	rtl.add_theme_font_size_override("bold_font_size", 16)
+	rtl.add_theme_font_size_override("italics_font_size", 16)
+	rtl.add_theme_font_size_override("bold_italics_font_size", 16)
+	rtl.add_theme_font_size_override("mono_font_size", 14)
+	root.add_child(rtl)
+	var ls := LabelSettings.new()
+	ls.font_size = 24
+	var le := Label.new()
+	le.label_settings = ls
+	root.add_child(le)
+	var l3d := Label3D.new()
+	l3d.font_size = 32
+	add_child(l3d)
+	var mark2d := Node2D.new()
+	add_child(mark2d)
+	var lmark := Label.new()
+	lmark.add_theme_font_size_override("font_size", 18)
+	mark2d.add_child(lmark)
+	var tiny := Label.new()
+	tiny.add_theme_font_size_override("font_size", 1)
+	root.add_child(tiny)
+	check("FONT.default_no_override", absf(float(ctrl.call("scale_value")) - 1.0) < 1e-6
+		and not lb.has_theme_font_size_override("font_size") and lb.get_theme_font_size("font_size") == lb_base
+		and la.get_theme_font_size("font_size") == 20 and btn.get_theme_font_size("font_size") == 12
+		and rtl.get_theme_font_size("normal_font_size") == 20 and ls.font_size == 24
+		and l3d.font_size == 32 and lmark.get_theme_font_size("font_size") == 18,
+		"lb_base=%d lb=%d la=%d" % [lb_base, lb.get_theme_font_size("font_size"), la.get_theme_font_size("font_size")])
+	# 3) 1.25：Label/Button/RichTextLabel 五类字号/LabelSettings 按比例缩放；Label3D 与 Node2D 下兵牌不变
+	api.set_setting("ui_font_scale", 1.25)
+	ctrl.call("flush_pending")
+	var lb_scaled: int = int(round(float(lb_base) * 1.25))
+	check("FONT.scale_125_label_button", la.get_theme_font_size("font_size") == 25 and la.has_theme_font_size_override("font_size")
+		and btn.get_theme_font_size("font_size") == 15 and btn.has_theme_font_size_override("font_size")
+		and lb.get_theme_font_size("font_size") == lb_scaled and lb.has_theme_font_size_override("font_size"),
+		"la=%d btn=%d lb=%d(want %d)" % [la.get_theme_font_size("font_size"), btn.get_theme_font_size("font_size"), lb.get_theme_font_size("font_size"), lb_scaled])
+	check("FONT.scale_125_rtl_all", rtl.get_theme_font_size("normal_font_size") == 25
+		and rtl.get_theme_font_size("bold_font_size") == 20
+		and rtl.get_theme_font_size("italics_font_size") == 20
+		and rtl.get_theme_font_size("bold_italics_font_size") == 20
+		and rtl.get_theme_font_size("mono_font_size") == 18,
+		"%d/%d/%d/%d/%d" % [rtl.get_theme_font_size("normal_font_size"), rtl.get_theme_font_size("bold_font_size"), rtl.get_theme_font_size("italics_font_size"), rtl.get_theme_font_size("bold_italics_font_size"), rtl.get_theme_font_size("mono_font_size")])
+	check("FONT.scale_125_label_settings", ls.font_size == 30, str(ls.font_size))
+	check("FONT.skip_label3d_and_marks", l3d.font_size == 32 and lmark.get_theme_font_size("font_size") == 18, "l3d=%d lmark=%d" % [l3d.font_size, lmark.get_theme_font_size("font_size")])
+	# 4) 动态新增节点生效（node_added → 弱引用队列 → 每帧预算/flush）
+	var lc := Label.new()
+	lc.add_theme_font_size_override("font_size", 20)
+	root.add_child(lc)
+	ctrl.call("flush_pending")
+	check("FONT.dynamic_node_added", lc.get_theme_font_size("font_size") == 25, str(lc.get_theme_font_size("font_size")))
+	# 5) theme_changed / 外部改覆盖值 → 重新按比例应用
+	var ld := Label.new()
+	ld.add_theme_font_size_override("font_size", 20)
+	root.add_child(ld)
+	ctrl.call("flush_pending")
+	ld.add_theme_font_size_override("font_size", 40)
+	ld.emit_signal("theme_changed")
+	ctrl.call("flush_pending")
+	check("FONT.theme_changed_reapply", ld.get_theme_font_size("font_size") == 50, str(ld.get_theme_font_size("font_size")))
+	# 6) 不无限触发/不泄漏：多次 flush 后值不再变化、队列清空、写入计数不增
+	var ap0: int = int(ctrl.call("applied_total"))
+	ctrl.call("flush_pending")
+	ctrl.call("flush_pending")
+	check("FONT.no_feedback_loop", la.get_theme_font_size("font_size") == 25 and ld.get_theme_font_size("font_size") == 50
+		and int(ctrl.call("pending_count")) == 0 and int(ctrl.call("applied_total")) == ap0,
+		"pending=%d applied=%d/%d" % [int(ctrl.call("pending_count")), int(ctrl.call("applied_total")), ap0])
+	# 7) 切回 1.0：原值精确恢复（原本有覆盖的保留原值，原本无覆盖的移除覆盖；LabelSettings 恢复）
+	api.set_setting("ui_font_scale", 1.0)
+	ctrl.call("flush_pending")
+	check("FONT.restore_100_exact", la.get_theme_font_size("font_size") == 20 and la.has_theme_font_size_override("font_size")
+		and btn.get_theme_font_size("font_size") == 12 and btn.has_theme_font_size_override("font_size")
+		and not lb.has_theme_font_size_override("font_size") and lb.get_theme_font_size("font_size") == lb_base
+		and rtl.get_theme_font_size("normal_font_size") == 20 and rtl.get_theme_font_size("bold_font_size") == 16
+		and rtl.get_theme_font_size("mono_font_size") == 14 and ls.font_size == 24
+		and lc.get_theme_font_size("font_size") == 20 and lc.has_theme_font_size_override("font_size")
+		and ld.get_theme_font_size("font_size") == 40 and ld.has_theme_font_size_override("font_size")
+		and tiny.get_theme_font_size("font_size") == 1 and int(ctrl.call("tracked_count")) == 0,
+		"la=%d lb=%d/%d btn=%d rtl=%d ls=%d lc=%d/%s ld=%d tiny=%d tracked=%d" % [la.get_theme_font_size("font_size"), lb.get_theme_font_size("font_size"), lb_base, btn.get_theme_font_size("font_size"), rtl.get_theme_font_size("normal_font_size"), ls.font_size, lc.get_theme_font_size("font_size"), str(lc.has_theme_font_size_override("font_size")), ld.get_theme_font_size("font_size"), tiny.get_theme_font_size("font_size"), int(ctrl.call("tracked_count"))])
+	# 8) 0.8 下限与最小 1；范围钳制 0.8–1.5
+	api.set_setting("ui_font_scale", 0.8)
+	ctrl.call("flush_pending")
+	check("FONT.scale_08_min1", la.get_theme_font_size("font_size") == 16 and btn.get_theme_font_size("font_size") == 10
+		and tiny.get_theme_font_size("font_size") == 1 and ls.font_size == 19,
+		"la=%d btn=%d tiny=%d ls=%d" % [la.get_theme_font_size("font_size"), btn.get_theme_font_size("font_size"), tiny.get_theme_font_size("font_size"), ls.font_size])
+	ctrl.call("set_scale", 5.0)
+	check("FONT.clamp_hi_1_5", absf(float(ctrl.call("scale_value")) - 1.5) < 1e-6 and la.get_theme_font_size("font_size") == 30, str(ctrl.call("scale_value")))
+	ctrl.call("set_scale", 0.1)
+	check("FONT.clamp_lo_0_8", absf(float(ctrl.call("scale_value")) - 0.8) < 1e-6 and la.get_theme_font_size("font_size") == 16, str(ctrl.call("scale_value")))
+	api.set_setting("ui_font_scale", 1.0)
+	ctrl.call("set_scale", 1.0)
+	ctrl.call("flush_pending")
+	# 9) 联机：ui_font_scale 不在 MP_SYNC_KEYS/MP_DEFAULTS/房主设置快照；客户端也可本地修改（纯视觉设置）
+	var sync_keys: Array = _core.get("MP_SYNC_KEYS")
+	var mp_defaults: Dictionary = _core.get("MP_DEFAULTS")
+	var sd: Dictionary = _core.call("realism_mp_settings_dict")
+	check("FONT.not_in_mp_sync", not sync_keys.has("ui_font_scale") and not mp_defaults.has("ui_font_scale") and not sd.has("ui_font_scale"), "sync=%d" % sync_keys.size())
+	var mp = _core.get("_mp")
+	if mp != null:
+		var saved_role := int(mp.get("role_override"))
+		mp.set("role_override", 2)
+		_core.call("_set_cfg", "ui_font_scale", 1.1)
+		var cli_val: float = float(api.get_setting("ui_font_scale", 1.0))
+		mp.set("role_override", saved_role)
+		check("FONT.client_can_set_local", absf(cli_val - 1.1) < 1e-6 and absf(float(ctrl.call("scale_value")) - 1.1) < 1e-6, str(cli_val))
+		api.set_setting("ui_font_scale", 1.0)
+		ctrl.call("set_scale", 1.0)
+	# 10) Alt+F8 主面板 → “其它设置…”子页：打开/显示当前值/调整/恢复默认/返回/关闭
+	var menu = _core.get("_menu")
+	if menu == null:
+		_core.call("_build_menu")
+		menu = _core.get("_menu")
+	if menu != null:
+		_core.call("_back_to_main")
+		menu.visible = false
+		_core.call("_toggle_menu")
+		var menu_opened: bool = bool(menu.visible)
+		var main_box = _core.get("_menu_box")
+		var has_other_btn: bool = _find_btn_text(main_box, "其它设置…") != null
+		var title_ok := false
+		for c in main_box.get_children():
+			if c is Label and (c as Label).text.find("v2.10.2") >= 0:
+				title_ok = true
+		_core.call("_open_sub", "other")
+		var sub_box = _core.get("_sub_box")
+		var sub_title_ok := false
+		var head = _core.get("_menu_box")
+		for c in head.get_children():
+			if c is HBoxContainer:
+				for h in c.get_children():
+					if h is Label and (h as Label).text == "其它设置":
+						sub_title_ok = true
+		check("FONT.menu_open_other", menu_opened and has_other_btn and title_ok and str(_core.get("_sub_kind")) == "other"
+			and sub_title_ok and _find_label_text(sub_box, "界面字体大小倍率（0.8–1.5×）")
+			and _find_btn_text(sub_box, "恢复默认（1.0）") != null, "open=%s btn=%s title=%s sub=%s stitle=%s" % [str(menu_opened), str(has_other_btn), str(title_ok), str(_core.get("_sub_kind")), str(sub_title_ok)])
+		_core.call("_set_font_scale_value", 1.25)
+		var val_shown := false
+		sub_box = _core.get("_sub_box")
+		for c in sub_box.get_children():
+			if c is HBoxContainer:
+				for h in c.get_children():
+					if h is Label and (h as Label).text == "1.25×":
+						val_shown = true
+		check("FONT.subpage_value_and_apply", val_shown and absf(float(api.get_setting("ui_font_scale", 1.0)) - 1.25) < 1e-6 and absf(float(ctrl.call("scale_value")) - 1.25) < 1e-6 and la.get_theme_font_size("font_size") == 25,
+			"shown=%s val=%s scale=%s la=%d" % [str(val_shown), str(api.get_setting("ui_font_scale", 1.0)), str(ctrl.call("scale_value")), la.get_theme_font_size("font_size")])
+		var reset_btn: Button = _find_btn_text(sub_box, "恢复默认（1.0）")
+		if reset_btn != null:
+			reset_btn.pressed.emit()
+		check("FONT.subpage_reset_default", reset_btn != null and absf(float(api.get_setting("ui_font_scale", 1.0)) - 1.0) < 1e-6 and absf(float(ctrl.call("scale_value")) - 1.0) < 1e-6 and la.get_theme_font_size("font_size") == 20 and not lb.has_theme_font_size_override("font_size"),
+			"btn=%s val=%s scale=%s la=%d" % [str(reset_btn != null), str(api.get_setting("ui_font_scale", 1.0)), str(ctrl.call("scale_value")), la.get_theme_font_size("font_size")])
+		_core.call("_back_to_main")
+		var back_ok: bool = str(_core.get("_sub_kind")) == "" and _find_btn_text(_core.get("_menu_box"), "其它设置…") != null
+		_core.call("_toggle_menu")
+		check("FONT.menu_back_and_close", back_ok and not bool(menu.visible), "back=%s vis=%s" % [str(back_ok), str(menu.visible)])
+	else:
+		check("FONT.menu_open_other", false, "menu null")
+	# 清理
+	api.set_setting("ui_font_scale", saved_scale)
+	ctrl.call("set_scale", float(saved_scale))
+	ctrl.call("flush_pending")
+	root.free()
+	l3d.free()
+	mark2d.free()
+
+
+# ===========================================================================
+# v2.10.2：面板滚动 / 界面字体粗细 / “其它设置”去重 / 弹种开关（待平衡）
+# ===========================================================================
+
+func _find_checkbox_text(box, text: String) -> CheckBox:
+	if box == null or not is_instance_valid(box):
+		return null
+	for c in box.get_children():
+		if c is CheckBox and (c as CheckBox).text == text:
+			return c as CheckBox
+		if c is Container:
+			var r := _find_checkbox_text(c, text)
+			if r != null:
+				return r
+	return null
+
+
+func _count_scroll_containers(n) -> int:
+	if n == null or not is_instance_valid(n):
+		return 0
+	var cnt := 1 if n is ScrollContainer else 0
+	for c in n.get_children():
+		cnt += _count_scroll_containers(c)
+	return cnt
+
+
+func _test_v2102() -> void:
+	var api = gate.get("api")
+	# ---- 1) 设置注册：ui_font_weight / ammo_system 标签与“待平衡”说明 ----
+	var se = api.get_se()
+	var rs = se.get("registered_settings")
+	var mine: Array = rs.get("realism_plus", []) if rs is Dictionary else []
+	var found := {}
+	for s in mine:
+		if s is Dictionary:
+			found[str(s.get("key", ""))] = s
+	var ws: Dictionary = found.get("ui_font_weight", {})
+	check("V102.font_weight_setting", not ws.is_empty() and str(ws.get("type", "")) == "float"
+		and absf(float(ws.get("default", -9.0)) - 0.75) < 1e-6
+		and absf(float(ws.get("min", 9.0)) + 0.25) < 1e-6
+		and absf(float(ws.get("max", 0.0)) - 1.5) < 1e-6
+		and absf(float(ws.get("step", 0.0)) - 0.05) < 1e-6
+		and str(ws.get("label", "")) == "界面字体粗细（额外字重，0=原字重）"
+		and str(ws.get("description", "")).find("0.5–1.0") >= 0 and str(ws.get("description", "")).find("恢复默认 0.75") >= 0
+		and str(ws.get("description", "")).find("不参与联机同步") >= 0, str(ws))
+	var aspec: Dictionary = found.get("ammo_system", {})
+	check("V102.ammo_setting_label", str(aspec.get("label", "")) == "载具分弹种（待平衡）"
+		and str(aspec.get("description", "")).find("待后续实测调整") >= 0
+		and str(aspec.get("description", "")).find("v2.8.0") >= 0, str(aspec))
+	# ---- 2) 字体粗细控制器 ----
+	var wctrl = _core.get("_font_weight")
+	if wctrl == null or not is_instance_valid(wctrl):
+		_core.call("_start_font_weight")
+		wctrl = _core.get("_font_weight")
+	check("V102.weight_ctrl_ready", wctrl != null and is_instance_valid(wctrl), str(wctrl))
+	if wctrl == null or not is_instance_valid(wctrl):
+		return
+	var ctrl_s = _core.get("_font_size")
+	var saved_w = float(api.get_setting("ui_font_weight", 0.75))
+	var saved_s = float(api.get_setting("ui_font_scale", 1.0))
+	var ts: TextServer = TextServerManager.get_primary_interface()
+	# 用真实游戏 CJK 字体（NotoSansSC）作为测试字体：先确保粗细 0 并记录原始 embolden/MSDF/fallbacks
+	api.set_setting("ui_font_weight", 0.0)
+	wctrl.call("flush_pending")
+	api.set_setting("ui_font_scale", 1.0)
+	if ctrl_s != null:
+		ctrl_s.call("set_scale", 1.0)
+		ctrl_s.call("flush_pending")
+	var fp := "res://Assets/UI/fonts/NotoSansSC-Defilade.woff2"
+	var font = load(fp) if ResourceLoader.exists(fp) else ThemeDB.fallback_font
+	check("V102.test_font_loaded", font is Font, fp)
+	if not (font is Font):
+		return
+	var orig_fb: Array = font.fallbacks.duplicate()
+	var orig_emb := {}
+	var orig_msdf := {}
+	for rid in font.get_rids():
+		orig_emb[rid] = float(ts.font_get_embolden(rid))
+		orig_msdf[rid] = bool(ts.font_is_multichannel_signed_distance_field(rid))
+	var cjk_rids: Array = []
+	for rid in font.get_rids():
+		var chars: String = ts.font_get_supported_chars(rid)
+		if chars.contains("中") or chars.contains("你") or chars.contains("的"):
+			cjk_rids.append(rid)
+	check("V102.test_font_has_cjk_rid", cjk_rids.size() > 0, "rids=%d" % font.get_rids().size())
+	if cjk_rids.is_empty():
+		return
+	var root := Control.new()
+	root.name = "RPWeightTestRoot"
+	add_child(root)
+	var la := Label.new()
+	la.add_theme_font_override("font", font)
+	la.add_theme_font_size_override("font_size", 20)
+	root.add_child(la)
+	var l3d := Label3D.new()
+	l3d.font = font
+	add_child(l3d)
+	# 默认 0.75 生效：含中文 RID 的 embolden = 原值 + 0.75
+	api.set_setting("ui_font_weight", 0.75)
+	wctrl.call("flush_pending")
+	var emb_ok := true
+	for rid in cjk_rids:
+		if absf(float(ts.font_get_embolden(rid)) - (float(orig_emb[rid]) + 0.75)) > 0.001:
+			emb_ok = false
+	check("V102.weight_default_075_applied", emb_ok and int(wctrl.call("tracked_fonts")) >= 1 and int(wctrl.call("tracked_rids")) >= 1,
+		"rids=%d emb=%s orig=%s" % [cjk_rids.size(), str(ts.font_get_embolden(cjk_rids[0])), str(orig_emb[cjk_rids[0]])])
+	# 动态新增节点（Label3D）后应用
+	var l3d2 := Label3D.new()
+	l3d2.font = font
+	add_child(l3d2)
+	wctrl.call("flush_pending")
+	var d_ok := true
+	for rid in cjk_rids:
+		if absf(float(ts.font_get_embolden(rid)) - (float(orig_emb[rid]) + 0.75)) > 0.001:
+			d_ok = false
+	check("V102.weight_dynamic_node", d_ok and int(wctrl.call("tracked_nodes")) >= 2, "nodes=%d" % int(wctrl.call("tracked_nodes")))
+	# 快速连续改值不叠加：0.5 → 1.0 后 = 原值 + 1.0
+	wctrl.call("set_weight", 0.5)
+	wctrl.call("set_weight", 1.0)
+	wctrl.call("flush_pending")
+	var r_ok := true
+	for rid in cjk_rids:
+		if absf(float(ts.font_get_embolden(rid)) - (float(orig_emb[rid]) + 1.0)) > 0.001:
+			r_ok = false
+	check("V102.weight_no_stack_rapid", r_ok, "emb=%s orig=%s" % [str(ts.font_get_embolden(cjk_rids[0])), str(orig_emb[cjk_rids[0]])])
+	# UI 重建（_refresh_menu）不重复加粗
+	if _core.get("_menu") == null:
+		_core.call("_build_menu")
+	_core.call("_refresh_menu")
+	_core.call("_refresh_menu")
+	wctrl.call("flush_pending")
+	var rb_ok := true
+	for rid in cjk_rids:
+		if absf(float(ts.font_get_embolden(rid)) - (float(orig_emb[rid]) + 1.0)) > 0.001:
+			rb_ok = false
+	check("V102.weight_menu_rebuild_no_stack", rb_ok)
+	# 夹紧：超范围/负值
+	wctrl.call("set_weight", 9.0)
+	var hi_ok: bool = absf(float(wctrl.call("weight_value")) - 1.5) < 1e-6
+	wctrl.call("set_weight", -9.0)
+	var lo_ok: bool = absf(float(wctrl.call("weight_value")) + 0.25) < 1e-6
+	wctrl.call("set_weight", 0.75)
+	wctrl.call("flush_pending")
+	check("V102.weight_clamp_range", hi_ok and lo_ok, "hi=%s lo=%s" % [str(hi_ok), str(lo_ok)])
+	# 0：完整恢复原 embolden / MSDF / fallbacks，无残留 FontVariation
+	api.set_setting("ui_font_weight", 0.0)
+	wctrl.call("flush_pending")
+	var rest_ok: bool = int(wctrl.call("tracked_fonts")) == 0 and int(wctrl.call("tracked_rids")) == 0 and not bool(wctrl.call("has_fallback"))
+	for rid in font.get_rids():
+		if absf(float(ts.font_get_embolden(rid)) - float(orig_emb[rid])) > 0.001:
+			rest_ok = false
+		if bool(ts.font_is_multichannel_signed_distance_field(rid)) != bool(orig_msdf[rid]):
+			rest_ok = false
+	if font.fallbacks != orig_fb:
+		rest_ok = false
+	check("V102.weight_zero_restore_exact", rest_ok, "fonts=%d rids=%d fb=%d/%d emb=%s/%s" % [int(wctrl.call("tracked_fonts")), int(wctrl.call("tracked_rids")), font.fallbacks.size(), orig_fb.size(), str(ts.font_get_embolden(cjk_rids[0])), str(orig_emb[cjk_rids[0]])])
+	# ---- 3) 字号 1.5 + 粗细 0.75 同时生效且各自恢复 ----
+	api.set_setting("ui_font_scale", 1.5)
+	api.set_setting("ui_font_weight", 0.75)
+	wctrl.call("flush_pending")
+	if ctrl_s != null:
+		ctrl_s.call("flush_pending")
+	var both_size_ok: bool = la.get_theme_font_size("font_size") == 30
+	var both_emb_ok := true
+	for rid in cjk_rids:
+		if absf(float(ts.font_get_embolden(rid)) - (float(orig_emb[rid]) + 0.75)) > 0.001:
+			both_emb_ok = false
+	check("V102.size15_and_weight075_both", both_size_ok and both_emb_ok, "size=%d emb_ok=%s" % [la.get_theme_font_size("font_size"), str(both_emb_ok)])
+	# 只恢复粗细：字号仍 1.5，字重回原值
+	api.set_setting("ui_font_weight", 0.0)
+	wctrl.call("flush_pending")
+	var emb_back := true
+	for rid in cjk_rids:
+		if absf(float(ts.font_get_embolden(rid)) - float(orig_emb[rid])) > 0.001:
+			emb_back = false
+	check("V102.restore_weight_keeps_size", la.get_theme_font_size("font_size") == 30 and emb_back, "size=%d emb_back=%s" % [la.get_theme_font_size("font_size"), str(emb_back)])
+	# 再恢复字号：字号回 20；字重仍为 0
+	api.set_setting("ui_font_scale", 1.0)
+	if ctrl_s != null:
+		ctrl_s.call("flush_pending")
+	var size_back: bool = la.get_theme_font_size("font_size") == 20
+	var emb_still := true
+	for rid in cjk_rids:
+		if absf(float(ts.font_get_embolden(rid)) - float(orig_emb[rid])) > 0.001:
+			emb_still = false
+	check("V102.restore_size_keeps_weight0", size_back and emb_still, "size=%d" % la.get_theme_font_size("font_size"))
+	# ---- 4) 联机：ui_font_weight 不同步；客户端可本地改 ----
+	var sync_keys: Array = _core.get("MP_SYNC_KEYS")
+	var mp_defaults: Dictionary = _core.get("MP_DEFAULTS")
+	var sd: Dictionary = _core.call("realism_mp_settings_dict")
+	check("V102.weight_not_in_mp_sync", not sync_keys.has("ui_font_weight") and not mp_defaults.has("ui_font_weight") and not sd.has("ui_font_weight"))
+	var mp = _core.get("_mp")
+	if mp != null:
+		var saved_role := int(mp.get("role_override"))
+		mp.set("role_override", 2)
+		_core.call("_set_cfg", "ui_font_weight", 0.5)
+		var cli_w: float = float(api.get_setting("ui_font_weight", -9.0))
+		mp.set("role_override", saved_role)
+		check("V102.weight_client_local", absf(cli_w - 0.5) < 1e-6 and absf(float(wctrl.call("weight_value")) - 0.5) < 1e-6, str(cli_w))
+		api.set_setting("ui_font_weight", 0.0)
+		wctrl.call("flush_pending")
+	# ---- 5) “其它设置”子页：标题去重 + 粗细行 + 恢复默认 0.75 ----
+	api.set_setting("ui_font_weight", saved_w)
+	wctrl.call("flush_pending")
+	_core.call("_back_to_main")
+	_core.call("_open_sub", "other")
+	await get_tree().process_frame
+	var sub_box = _core.get("_sub_box")
+	var cnt_scale := 0
+	var cnt_weight := 0
+	for c in sub_box.get_children():
+		if c is HBoxContainer:
+			for h in c.get_children():
+				if h is Label:
+					if (h as Label).text == "界面字体大小倍率（0.8–1.5×）":
+						cnt_scale += 1
+					if (h as Label).text == "界面字体粗细（额外字重，0=原字重）":
+						cnt_weight += 1
+		elif c is Label:
+			if (c as Label).text == "界面字体大小倍率（0.8–1.5×）":
+				cnt_scale += 1
+			if (c as Label).text == "界面字体粗细（额外字重，0=原字重）":
+				cnt_weight += 1
+	check("V102.other_rows_dedup", cnt_scale == 1 and cnt_weight == 1, "scale=%d weight=%d" % [cnt_scale, cnt_weight])
+	check("V102.other_weight_controls", _find_btn_text(sub_box, "恢复默认（0.75）") != null and _find_btn_text(sub_box, "恢复默认（1.0）") != null)
+	var show_w := false
+	var show_s := false
+	for c in sub_box.get_children():
+		if c is HBoxContainer:
+			for h in c.get_children():
+				if h is Label and (h as Label).text == "0.75":
+					show_w = true
+				if h is Label and (h as Label).text == "1.00×":
+					show_s = true
+	check("V102.other_values_shown", show_w and show_s, "w=%s s=%s" % [str(show_w), str(show_s)])
+	_core.call("_set_font_weight_value", 1.0)
+	await get_tree().process_frame
+	sub_box = _core.get("_sub_box")
+	var val_ok := false
+	for c in sub_box.get_children():
+		if c is HBoxContainer:
+			for h in c.get_children():
+				if h is Label and (h as Label).text == "1.00":
+					val_ok = true
+	check("V102.other_weight_apply", val_ok and absf(float(api.get_setting("ui_font_weight", 0.0)) - 1.0) < 1e-6 and absf(float(wctrl.call("weight_value")) - 1.0) < 1e-6, "shown=%s val=%s" % [str(val_ok), str(api.get_setting("ui_font_weight", 0.0))])
+	var reset_w: Button = _find_btn_text(sub_box, "恢复默认（0.75）")
+	var had_reset_w: bool = reset_w != null
+	if reset_w != null:
+		reset_w.pressed.emit()
+	await get_tree().process_frame
+	check("V102.other_weight_reset", had_reset_w and absf(float(api.get_setting("ui_font_weight", 0.0)) - 0.75) < 1e-6 and absf(float(wctrl.call("weight_value")) - 0.75) < 1e-6, "val=%s w=%s" % [str(api.get_setting("ui_font_weight", 0.0)), str(wctrl.call("weight_value"))])
+	# ---- 6) 弹种开关 CheckBox（主面板可见；false→true / true→false 触发 _cb_ammo 清理状态） ----
+	_core.call("_back_to_main")
+	await get_tree().process_frame
+	var main_box = _core.get("_menu_box")
+	var ammo_cb: CheckBox = _find_checkbox_text(main_box, "载具分弹种（待平衡）")
+	check("V102.ammo_checkbox_visible", ammo_cb != null and bool(ammo_cb.button_pressed), str(ammo_cb))
+	var am = _core.get("_ammo")
+	var had_state := false
+	if am != null:
+		var vv = Vehicle.new()
+		vv.set("kind", 29)
+		vv.set("team", 0)
+		am.call("ensure_state", vv)
+		had_state = (am.get("_states") as Dictionary).size() > 0
+		vv.free()
+	if ammo_cb != null:
+		ammo_cb.button_pressed = false
+		ammo_cb.toggled.emit(false)
+	await get_tree().process_frame
+	var off_ok: bool = not bool(api.get_setting("ammo_system", true)) and had_state and (am == null or (am.get("_states") as Dictionary).is_empty())
+	var off_behavior: bool = am == null or not bool(am.call("is_active"))
+	var off_states_n: int = (am.get("_states") as Dictionary).size() if am != null else -1
+	_core.call("_refresh_menu")
+	await get_tree().process_frame
+	var ammo_cb2: CheckBox = _find_checkbox_text(_core.get("_menu_box"), "载具分弹种（待平衡）")
+	if ammo_cb2 != null:
+		ammo_cb2.button_pressed = true
+		ammo_cb2.toggled.emit(true)
+	await get_tree().process_frame
+	var on_ok: bool = bool(api.get_setting("ammo_system", false)) and (am == null or bool(am.call("is_active")))
+	check("V102.ammo_toggle_off_clears", off_ok and off_behavior, "had=%s states_after_off=%d active_after_off=%s" % [str(had_state), off_states_n, str(not off_behavior)])
+	check("V102.ammo_toggle_on_restores", on_ok and ammo_cb2 != null, "val=%s active=%s" % [str(api.get_setting("ammo_system", false)), str(am.call("is_active") if am != null else false)])
+	# ---- 7) 面板滚动（唯一外层 ScrollContainer / 滚轮 / 底部可达 / 刷新保留 / 1.5 倍不超屏） ----
+	_core.call("_refresh_menu")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var menu = _core.get("_menu")
+	var sc = _core.get("_menu_sc")
+	var frame = _core.get("_menu_frame")
+	check("V102.scroll_single_container", menu != null and sc != null and frame != null and str((sc as Node).name) == "RealismPanelScroll"
+		and (sc as ScrollContainer).horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
+		and (sc as ScrollContainer).vertical_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO
+		and _count_scroll_containers(menu) == 1, "count=%d" % _count_scroll_containers(menu))
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	var fr: Rect2 = (frame as Control).get_global_rect()
+	check("V102.scroll_frame_in_viewport", fr.position.y >= 99.0 and fr.end.y <= vp.y - 23.0 and fr.size.x >= 530.0 and fr.size.x <= 540.0, "fr=%s vp=%s" % [str(fr), str(vp)])
+	var max_s: int = int(_core.call("_menu_scroll_max"))
+	var main_has_close := _find_btn_text(_core.get("_menu_box"), "关闭面板") != null
+	check("V102.scroll_main_scrollable", max_s > 0 and main_has_close, "max=%d" % max_s)
+	(menu as CanvasLayer).visible = true
+	(sc as ScrollContainer).scroll_vertical = 0
+	var center := fr.position + Vector2(fr.size.x * 0.5, minf(fr.size.y * 0.5, 200.0))
+	var handled_down: bool = bool(_core.call("_panel_wheel_step", MOUSE_BUTTON_WHEEL_DOWN, center))
+	var after_wheel: int = (sc as ScrollContainer).scroll_vertical
+	check("V102.scroll_wheel_down", handled_down and after_wheel == mini(48, max_s), "scroll=%d max=%d" % [after_wheel, max_s])
+	var handled_up: bool = bool(_core.call("_panel_wheel_step", MOUSE_BUTTON_WHEEL_UP, center))
+	check("V102.scroll_wheel_up", handled_up and (sc as ScrollContainer).scroll_vertical == 0, str((sc as ScrollContainer).scroll_vertical))
+	# 滚轮在面板外：不处理
+	(sc as ScrollContainer).scroll_vertical = 0
+	var handled_out: bool = bool(_core.call("_panel_wheel_step", MOUSE_BUTTON_WHEEL_DOWN, Vector2(10, 10)))
+	check("V102.scroll_wheel_outside_ignored", not handled_out and (sc as ScrollContainer).scroll_vertical == 0)
+	# 滚到底：最底部按钮（关闭面板）在滚动容器可视区域内
+	for i in range(80):
+		_core.call("_panel_wheel_step", MOUSE_BUTTON_WHEEL_DOWN, center)
+	await get_tree().process_frame
+	var close_btn: Button = _find_btn_text(_core.get("_menu_box"), "关闭面板")
+	var sc_rect: Rect2 = (sc as Control).get_global_rect()
+	var bottom_reached: bool = (sc as ScrollContainer).scroll_vertical >= int(_core.call("_menu_scroll_max")) - 1
+	var close_visible: bool = close_btn != null and close_btn.get_global_rect().end.y <= sc_rect.end.y + 2.0 and close_btn.get_global_rect().position.y >= sc_rect.position.y - 2.0
+	check("V102.scroll_bottom_close_reachable", bottom_reached and close_visible, "sv=%d max=%d close=%s sc=%s" % [(sc as ScrollContainer).scroll_vertical, int(_core.call("_menu_scroll_max")), str(close_btn.get_global_rect() if close_btn != null else Rect2()), str(sc_rect)])
+	# 刷新保留滚动位置（_refresh_menu 重建）
+	var keep_target: int = mini(120, int(_core.call("_menu_scroll_max")))
+	(sc as ScrollContainer).scroll_vertical = keep_target
+	_core.call("_refresh_menu")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var kept: int = (sc as ScrollContainer).scroll_vertical
+	check("V102.scroll_preserved_on_refresh", absi(kept - mini(keep_target, int(_core.call("_menu_scroll_max")))) <= 2, "kept=%d want=%d max=%d" % [kept, keep_target, int(_core.call("_menu_scroll_max"))])
+	# 子页也走同一外层滚动，且没有内层 ScrollContainer；回到顶部
+	_core.call("_open_sub", "other")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check("V102.scroll_sub_single_container", _count_scroll_containers(menu) == 1 and (sc as ScrollContainer).scroll_vertical == 0, "count=%d sv=%d" % [_count_scroll_containers(menu), (sc as ScrollContainer).scroll_vertical])
+	var reset_w2: Button = _find_btn_text(_core.get("_sub_box"), "恢复默认（0.75）")
+	check("V102.scroll_sub_reset_visible", reset_w2 != null and reset_w2.get_global_rect().end.y <= fr.end.y + 2.0, "sub_max=%d" % int(_core.call("_menu_scroll_max")))
+	# 字号 1.5 + 粗细 0.75：面板不超出屏幕、内容可滚动到底、底部按钮可达、长说明不横向撑出
+	api.set_setting("ui_font_scale", 1.5)
+	api.set_setting("ui_font_weight", 0.75)
+	if ctrl_s != null:
+		ctrl_s.call("flush_pending")
+	wctrl.call("flush_pending")
+	_core.call("_back_to_main")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fr15: Rect2 = (frame as Control).get_global_rect()
+	var max15: int = int(_core.call("_menu_scroll_max"))
+	(sc as ScrollContainer).scroll_vertical = max15
+	await get_tree().process_frame
+	var close15: Button = _find_btn_text(_core.get("_menu_box"), "关闭面板")
+	var sc15: Rect2 = (sc as Control).get_global_rect()
+	var in_screen15: bool = fr15.end.y <= vp.y - 23.0 and fr15.position.y >= 99.0
+	var close15_vis: bool = close15 != null and close15.get_global_rect().end.y <= sc15.end.y + 2.0 and close15.get_global_rect().position.y >= sc15.position.y - 2.0
+	var no_hscroll: bool = not (sc as ScrollContainer).get_h_scroll_bar().visible
+	check("V102.scroll_font15_panel_fits", in_screen15 and max15 > 0 and close15_vis and no_hscroll, "fr=%s vp=%s max=%d close_vis=%s hbar=%s" % [str(fr15), str(vp), max15, str(close15_vis), str((sc as ScrollContainer).get_h_scroll_bar().visible)])
+	# 子页 1.5 倍：底部“恢复默认（0.75）”可滚轮到达、长说明不横向撑出
+	_core.call("_open_sub", "other")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var max15s: int = int(_core.call("_menu_scroll_max"))
+	for i in range(80):
+		_core.call("_panel_wheel_step", MOUSE_BUTTON_WHEEL_DOWN, center)
+	await get_tree().process_frame
+	var reset15: Button = _find_btn_text(_core.get("_sub_box"), "恢复默认（0.75）")
+	var sc15s: Rect2 = (sc as Control).get_global_rect()
+	var sub_ok15: bool = reset15 != null and reset15.get_global_rect().end.y <= sc15s.end.y + 2.0 and reset15.get_global_rect().position.y >= sc15s.position.y - 2.0 and not (sc as ScrollContainer).get_h_scroll_bar().visible
+	check("V102.scroll_font15_sub_bottom_reachable", sub_ok15 and (sc as ScrollContainer).scroll_vertical >= max15s - 1, "sv=%d max=%d reset=%s" % [(sc as ScrollContainer).scroll_vertical, max15s, str(reset15.get_global_rect() if reset15 != null else Rect2())])
+	# 长清单子页（载具数值，32 行）在 1.5 倍下同样走外层滚动、可滚轮到底、不横向撑出
+	_core.call("_open_sub", "veh")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var max_inf: int = int(_core.call("_menu_scroll_max"))
+	for i in range(200):
+		_core.call("_panel_wheel_step", MOUSE_BUTTON_WHEEL_DOWN, center)
+	await get_tree().process_frame
+	var inf_box = _core.get("_sub_box")
+	var inf_last: Button = _find_btn_text(inf_box, "全部恢复默认")
+	var sc_inf: Rect2 = (sc as Control).get_global_rect()
+	var max_inf_now: int = int(_core.call("_menu_scroll_max"))
+	var inf_ok: bool = max_inf > 0 and (sc as ScrollContainer).scroll_vertical >= max_inf_now - 1 \
+		and inf_last != null and inf_last.get_global_rect().end.y <= sc_inf.end.y + 2.0 and inf_last.get_global_rect().position.y >= sc_inf.position.y - 2.0 \
+		and not (sc as ScrollContainer).get_h_scroll_bar().visible
+	check("V102.scroll_font15_long_sub_reachable", inf_ok, "max=%d/%d sv=%d last_end=%.1f sc_end=%.1f hbar=%s" % [max_inf, max_inf_now, (sc as ScrollContainer).scroll_vertical, inf_last.get_global_rect().end.y if inf_last != null else -1.0, sc_inf.end.y, str((sc as ScrollContainer).get_h_scroll_bar().visible)])
+	# 清理：恢复字号/粗细/菜单隐藏/临时节点
+	api.set_setting("ui_font_scale", saved_s)
+	if ctrl_s != null:
+		ctrl_s.call("set_scale", saved_s)
+		ctrl_s.call("flush_pending")
+	api.set_setting("ui_font_weight", saved_w)
+	wctrl.call("flush_pending")
+	_core.call("_back_to_main")
+	(menu as CanvasLayer).visible = false
+	root.free()
+	l3d.free()
+	l3d2.free()

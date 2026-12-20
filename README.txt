@@ -1,4 +1,77 @@
-拟真强化 · Realism+ v2.10.0（DefiladeSE 模组）
+拟真强化 · Realism+ v2.10.2（DefiladeSE 模组）
+
+v2.10.2 面板滚动 + 界面字体粗细 + “其它设置”去重 + 弹种开关（协议保持 4；不改 `net/` 与握手字段/哈希；不改真实游戏、DefiladeSE、koh1；保留 v2.10.1 全部功能与自测）：
+一、“其它设置”字体大小行去重
+- 删除 v2.10.1 顶部重复的提示 Label；字号/粗细设置行各只显示一次标题（“界面字体大小倍率（0.8–1.5×）”“界面字体粗细（额外字重，0=原字重）”），说明只放在 tooltip 与底部说明中，底部说明不重复标题文字。
+二、界面字体粗细（新增 `ui/font_weight.gd`；`main.gd`）
+- 设置 `ui_font_weight`：float，默认 **0.75**，范围 **-0.25–1.5**，步长 **0.05**，标签“界面字体粗细（额外字重，0=原字重）”；说明含“推荐 0.5–1.0，0=原字重，负数变细，恢复默认 0.75；纯客户端视觉，不参与联机同步”；即时生效并持久化。
+- “其它设置”子页新增粗细行：标题 + `-` / 数值（`%.2f`）/ `+` + “恢复默认（0.75）”按钮，步长/范围与设置一致；即时刷新（与字号行同样式，不重复顶部提示）。
+- 控制器 `ui/font_weight.gd`（与外部“中文字体粗细”模组同类能力的内置实现，不依赖/不修改/不打包该外部模组）：扫描场景树中的 `Control` 与 `Label3D` 字体资源（`font/normal_font/bold_font/italics_font/bold_italics_font/mono_font`、`Label.label_settings.font`、`Label3D.font`）；记录每份字体的原始 `fallbacks` 与含中文字符 RID 的 `embolden`/MSDF 状态；通过 `TextServer` 对含中文 RID 应用 `原 embolden + ui_font_weight`（不改字号）；字体缺中文时补系统 CJK fallback（Microsoft YaHei / Microsoft JhengHei / Noto Sans CJK SC / SimHei）并使用 `FontVariation.variation_embolden`；`ui_font_weight == 0` 或控制器关闭/退出时完整恢复原 `fallbacks`、`embolden`、MSDF 并丢弃 FontVariation（不残留 CJK fallback 或双重加粗）；动态新增节点走弱引用队列（每帧预算 96）、`theme_changed` 重新入队、2 秒心跳重排已登记节点并清理失效弱引用；快速连续改值按“原值+当前值”重算不叠加。
+- 与 `ui/font_size.gd` 独立共存：一个只改字号，一个只改字重；两者恢复默认（1.0 / 0）互不干扰。
+- 联机：`ui_font_weight` 与 `ui_font_scale` 均为纯客户端本地视觉设置，**不进入 `MP_SYNC_KEYS`/`MP_DEFAULTS`/房主设置快照/握手哈希，不发给客户端**；`_set_cfg` 的联机客户端例外同时包含两者（联机客户端可本地修改）。
+- 与独立“中文字体粗细”模组同时启用时会叠加加粗：**二选一，或把 Realism+ 的粗细设为 0**；本模组不会自动修改外部模组设置。
+三、Alt+F8 面板整体滚轮滚动（`main.gd`）
+- `_build_menu()`：`frame`（顶部 100、底部留 24、左右 -560..-24，竖向锚到底并 `clip_contents=true`）内建立**唯一外层 `ScrollContainer`**（`RealismPanelScroll`，`horizontal_scroll_mode=DISABLED`、`vertical_scroll_mode=AUTO`），`_menu_box` 放入其中；主面板与全部子页（自定义/部位/其它设置等）统一走该外层滚动。
+- `_build_sub_view()`：去掉内层 `ScrollContainer` 与固定 `clampf(vh*0.62,320,620)` 高度，子页内容直接放进外层滚动容器（保留 VBox `_sub_box` 兼容现有 `_build_*`），不再滚动套滚动。
+- 滚轮：面板可见且鼠标在面板矩形内时，`_panel_wheel_step()` 按 `±48px` 调整 `scroll_vertical` 并 `set_input_as_handled()`（hover 在标签/按钮/空白处均有效）；面板外滚轮不处理，不抢游戏内滚轮/缩放。
+- 刷新重建 `_refresh_menu()` 保留当前 `scroll_vertical`（下一帧布局稳定后夹紧恢复）；主/子页切换回到顶部；重建出的新控件立即套用当前字号/粗细避免高度跳动；窗口缩放由锚点自动适配（不固定 620 高度）。
+- 1.5× 字号 + 0.75 粗细同时使用：面板不超出屏幕，最底部按钮（关闭/返回/恢复默认等）可经滚轮到达，长 Label 自动换行不横向撑出（横向滚动条隐藏）。
+四、弹种单独开关（待平衡）
+- 主面板在“乘员细化（内置 Crew）/乘员：允许原版步兵补位”之后、分隔线之前新增复选框 **“载具分弹种（待平衡）”**（`ammo_system`）；注册设置 `label` 同步为“载具分弹种（待平衡）”。
+- 说明：**弹种、穿深换算（pen_scale）、AI 选弹、装填时间仍属初步平衡，待后续实测调整**；关闭 `ammo_system` 后回到 v2.8.0 的原版整弹池/原版装填行为；原版难度/联机只读/客机回退行为保持原样；即时生效/持久化；本轮不增加 `ammo_auto_ai`/`ammo_auto_player` 行、不改选弹规则或数据。
+五、测试（0.1.250 无 koh1 隔离副本，headless；结果见发布包 `test-result-v2.10.2.txt`）
+- `--ammo-selftest` 230/0（与 v2.10.1 相同，未改弹药数据/规则）；`--crew-selftest` 670/0（基线 633，新增 `V102.*` 37 项：字体粗细设置/默认 0.75/动态节点/不叠加/重建不加粗/夹紧/0 精确恢复/字号 1.5+粗细 0.75 共存与各自恢复/联机不同步且客户端本地可改/“其它设置”去重与恢复 0.75/弹种复选框可见与 off→on 清理恢复/唯一外层 ScrollContainer/滚轮上下与面板外忽略/底部关闭按钮可达/刷新保留滚动/子页单容器/1.5× 不超屏/长子页 32 行滚到底不横向撑出）；`--rp-netselftest` 252/0（未改 net/）。stderr 无 SCRIPT ERROR / Parse Error（引擎 headless 噪声同基线；crew-selftest 因测试临时创建 UI 节点，`Parameter "texture"/"t" is null` 各 3 次）。
+- 未实机项：图形界面目视/截图、真实鼠标滚轮与字体粗细视觉效果（本机 Steam 未运行，窗口模式被 SteamGate 关闭；面板滚动/滚轮/字体粗细均以节点级/无头自测验证，**未实机 GUI**）、真实双实例联机。
+
+v2.10.1 弹种平衡 + KOH1 双开隐藏多余行 + “其它设置”界面字体大小（协议保持 4；不改 `net/` 协议/握手字段/哈希；不改真实游戏、不改 DefiladeSE、不改 koh1；保留 v2.10.0 全部功能与自测）：
+一、弹种平衡（`ammo/ammo_table.json`、`ammo/ammo_subsystem.gd`、`ammo/ammo_selftest.gd`）
+- 穿深口径（统一换算到现有“基础名义装甲表”量纲）：`pen_mm` 是 War Thunder Wiki 10m 档穿深原始数据；`through = pen_mm × through_per_mm(1.1)` 仍是 WT 原始换算数据，二者都不改写为游戏值。`consts.pen_scale = 0.315` 是唯一换算常量；运行时 `game_pen = through × pen_scale`：壳弹 `shell_armour_k = game_pen / Vehicle.SHELL_ARMOUR(150)`、火箭/ATGM `rocket_armour = game_pen`，由 `ammo_subsystem._make_spec()` 写入/返回（表内不再保存派生 `shell_armour_k/rocket_armour`）。APFSDS/APDS/AP/HEAT/ATGM/HE/HEI/Canister 一律走同一换算；HE 的爆炸定位主要靠 `blast_k`（本轮不改 HE 的 `blast_k`，对步兵的爆炸半径/致死不变）。
+  * `game_pen` 是适配当前“基础名义装甲表”（`armor_table.json` 的 22–258.5 游戏单位）的**平衡换算**，不是声称游戏内穿深与 WT 数值完全相同；若未来重做复合/ERA 有效装甲表，再评估 `pen_scale`。本轮未改 `armor_table.json` 的 32 条装甲数值、`armor_k`、`through_per_mm`。Leopard 2A7V 的复合装甲被低估属于既有装甲表限制，本轮不重做。
+  * 0° 校准验收（`cr_shoot_geometry` 实际函数，`armor_k=1.0`，不把 `armor_scale` 当装甲厚度）：T-90M 车体正面 193.6——3BM60（≈201）击穿，3BM42（≈158）/3BM46（≈184）/3BK18M（≈191）不击穿；T-90A 炮塔 198.0——3BM60（≈201）击穿，3BM42/3BK18M 不击穿；T-90M 炮塔 258.5——本轮允许顶级 APFSDS（≈201）不击穿（限制），TOW-2A（≈277）/9M117M1（≈260）可击穿（ATGM 穿深不再调高）。以上阈值已写入 `ammo/ammo_selftest.gd`（`v101.calib_*`）。
+- WT 10m 数据修正表（`pen_mm` 旧 → 新；`pen_source` 记录来源页；`approx:true` 为近似）：
+  | 弹种 | 旧 → 新 (mm) | 备注 |
+  | 3BM22 | 380 → 425 | T-72A |
+  | 3BM42 | 479 → 457 | T-72B |
+  | 3BM46 | 528 → 532 | T-90A（已不在任何池） |
+  | 3OF26 | 43 → 42 | HE，blast_k 1.80 不变 |
+  | 3BK18M | 550 保留 | — |
+  | 3BM60 | 580 保留 | — |
+  | DM53A1 | 652 → 653 | Leopard 2A7V |
+  | DM63A1 | 652 → 653（approx） | WT 无独立条目，与 DM53A1 同级统一 653 |
+  | DM12A1 | 480 保留 | — |
+  | DM11 | 60 → 37 | HE，blast_k 2.00 不变 |
+  | M829A2 | 629 保留 | — |
+  | M829A3 | 650 → 633（approx） | WT 为 M1A2 SEPv3 等页，基础 M1A2 搭载关系近似 |
+  | M830A1 | 480 → 350 | — |
+  | M1028 | 30 保留（approx）；blast_k 2.20 → 1.60 | 无霰丸模拟，仅玩家手动近似弹，不强迫 AI 使用 |
+  | 3OF70 | 新增 36（替换 3UOF19） | 100mm HE-Frag；WT BMP-3 页无 3UOF19 |
+  | 9M117M1 | 750 保留；reload_s 4.0 保留 | WT 未单列，沿用主炮装填机（不确定） |
+  | TOW2A | 新增 800 | WT 10m 直射；M2A3 tow 槽默认与池 |
+  | TOW2B | 900 → 100（approx） | 顶攻 EFP 约 100mm；顶攻未建模，不进入受支持槽位池 |
+  | 3BM42-2 | 新增 544 | T-90M 池替代 3BM42 |
+- 弹种池（受支持 8 车 9 槽位；库存总数不变，池和=基准）：
+  * TANK(0) shell：3BM42×10 / 3BM60×4 / 3BK18M×4 / 3OF26×6（默认 3BM42；3BM46×4 → 3BM60×4）
+  * LEOPARD 2A7V(7) shell：DM53A1×10 / DM63A1×4 / DM12A1×4 / DM11×6（默认 DM53A1）
+  * BMP-3(8) shell：3OF70×12（默认 3OF70）；tow：9M117M1×4（默认 9M117M1）
+  * M2A3 Bradley(9) tow：TOW2A×4（默认 TOW2A；TOW2B 不在池）
+  * T-90/T-90A(12) shell：3BM42×10 / 3BM60×4 / 3BK18M×4 / 3OF26×6（默认 3BM42；3BM46×4 → 3BM60×4）
+  * T-72(27) shell：3BM22×8 / 3BM42×6 / 3BK18M×4 / 3OF26×6（默认 3BM22；T-72A/T-72B 折中池，游戏未细分型号）
+  * T-90M(29) shell：3BM60×10 / 3BM42-2×4 / 3BK18M×4 / 3OF26×6（默认 3BM60；3BM42×4 → 3BM42-2×4）
+  * M1A2(30) shell：M829A2×12 / M829A3×4 / M830A1×6 / M1028×2（默认 M829A2）
+  * 装填时间（9 槽位）经 WT 核对全部正确、未改（TANK/T-90A/T-72/T-90M 7.0 auto；Leopard 7.8 manual（ace 6.0）；BMP-3 主炮+导弹 4.0 auto；M2A3 TOW 13.0 manual（ace 10.0）；M1A2 6.5 manual（ace 5.0））。M2A3 TOW `reload_note` 写清口径：2 发待发（ready rack）/ 4 发总数（2×2），WT 的 13s/10s 对应 2 发待发再装填。自动装填仍不吃老兵/乘员倍率；人工装填倍率只乘一次。
+- AI 选弹（`ammo_auto_ai` 默认开；仅单机/房主）：MBT/重甲（0/7/12/27/29/30）→ 最高穿深 APFSDS/AP（按 `game_pen` 比较）；轻甲（IFV/APC/Stryker 等 1/8/9/17/19/20）与软皮/支援车辆 → 优先该槽默认 AP（不遇轻甲就消耗顶级弹），默认 AP 用尽或无法有效击穿（`game_pen < 目标车体正面基础名义装甲`）时再回退高档 AP；步兵（无载具目标时）→ HE → HEI → HEAT/ATGM → AP（M1028 Canister 不主动选，仅最后可用弹）；空中 → **仅实际载具目标（attack_hull/_ifv_hull/_auto_hull）kind ∈ 空中单位**时套用对空规则（SAM/AA/HEI/HE），不再用 `_mg_air != null` 强行切对空弹，无匹配弹种显式保持当前可用弹种；无目标显式保持当前可用弹种；`_auto_choice` 不再返回空串导致沿用旧弹。
+- 手动覆盖：即使 `ammo_auto_player=true`，玩家用 Alt+V / 左下弹药条点击 / `request_select` 手动选弹后，**下一发必须以手动选择为准**（发射一次后清除覆盖恢复自动），不会被 AI 规则立即改回；`ammo_auto_player=false` 时全程手动。
+- 已知限制：Leopard 2A7V 复合装甲被基础名义装甲表低估（既有，不重做）；TOW2B 顶攻未建模、仅保留 100mm 近似数据且不进池；HE 直接命中载具时 `apply_blast` 的装甲/伤害参数同样使用 `game_pen`（经 `armour_k`），故 HE 对载具的直接爆炸伤害随换算下降（HE 对步兵的爆炸半径/致死由 `blast_k` 决定，未削弱；软皮车辆仍可被 HE 直接击穿引爆）；不做破片/霰弹物理、不为 M1028 做逐颗霰丸、不实现 TOW2B 顶攻弹道。
+二、KOH1 双开时隐藏多余固定行（`infantry_ui.gd::status_lines`）
+- 当 `koh_ov` 为真（koh1 已接管物理层）时，不再追加“伤势：由断肢接管”行，也不再追加“状态：由断肢接管（倒地/治疗中）”固定行；保留 KOH1 动态行（断肢伤势/行动失能/后送/分诊）、压力、老兵、小队/全队士气行。KOH1 行为空时显示“KOH1：无伤情记录”，不出现空白面板。ABSENT 时保持原 v2.10.0 的 伤势/压力/老兵/状态 四行；UNSUPPORTED/联机客户端未同步的 KOH1 兼容提示行不变（同样不追加两个“由断肢接管”固定行）。不改 koh1 读取逻辑/文件/API。
+三、“其它设置”里的界面字体大小（`ui/font_size.gd` 新增、`main.gd`）
+- Alt+F8 主面板新增按钮“其它设置…”→ `_open_sub("other")`，子页标题“其它设置”，显示当前倍率（如 `1.00×`）、`-`/`+`（步长 0.05×）与“恢复默认（1.0）”按钮。
+- 设置 `ui_font_scale`：float，默认 1.0，范围 0.8–1.5，步长 0.05，标签“界面字体大小倍率（0.8–1.5×）”；默认 1.0、即时生效、仅影响界面、恢复默认=1.0。**不加入 `MP_SYNC_KEYS`/`MP_DEFAULTS`/设置快照/握手哈希，不发给客户端**；纯客户端视觉设置，联机客户端也可本地修改（`_set_cfg` 对 `ui_font_scale` 放行），各客户端可不同。
+- 运行时控制器 `ui/font_size.gd`：只扫描场景树中的 `Control`（2D UI），跳过 Node2D 下的单位兵牌/标记与 `Label3D`；对实际存在的标准字体大小主题项（`font_size` / `normal_font_size` / `bold_font_size` / `italics_font_size` / `bold_italics_font_size` / `mono_font_size`）记录原值与是否覆盖，再 `add_theme_font_size_override(key, max(1, round(原值 × scale)))`；`Label.label_settings.font_size` 记录原值后按同一比例缩放（共享 LabelSettings 只记一次）；`RichTextLabel` 五类字号覆盖；未知主题键不猜（`has_theme_font_size` 为假则跳过）。`ui_font_scale==1.0` 时恢复所有原值（原本有覆盖的恢复原值、原本无覆盖的移除覆盖、LabelSettings 恢复）并停止处理；动态新增节点走 `node_added` 弱引用队列（每帧预算 64，不每帧整树扫描）；`theme_changed`/外部改覆盖值时重新按比例应用；2 秒心跳只重排已登记控件并清理失效弱引用；与 `chinese_font_weight` 并存（只改字号，不用 TextServer embolden，不覆盖字重）。
+- 不支持/未处理项：`PopupMenu` 等 Window 派生菜单不是 Control，不在扫描范围；`Label3D`、3D 世界文字与 Node2D 兵牌不缩放；只处理上述 6 个标准字号主题键 + `LabelSettings.font_size`，其它自定义主题项不猜。不修改全局游戏设置、不打包字体、不改 `chinese_font_weight`。
+四、测试（0.1.250 无 koh1 隔离副本，headless；结果见发布包 `test-result-v2.10.1.txt`）
+- `--ammo-selftest` 230/0（基线 165，新增 65：`v101.*` 数据/换算/池/AI/手动覆盖/校准）；`--crew-selftest` 633/0（基线 544；AMMO 子测 230、新增 `FONT.*` 24 项、`KOHUI.*` 更新/新增）；`--rp-netselftest` 252/0（基线 251；更新 `KOH1.ui_rows`、新增 `SETTINGS.ui_font_scale_client_local`）。stderr 错误种类与 v2.10.0 1A 基线逐项一致（仅引擎 headless 噪声：Steam 扩展/根证书/纹理为空/退出资源等），无 SCRIPT ERROR / Parse Error。
+- 未实机项：图形界面目视/截图（Steam 未运行，窗口模式被 SteamGate 关闭）、真实双实例联机（同基线）；字体大小与“其它设置”子页只做节点级/无头自测（默认 1.0 无覆盖、1.25 缩放、1.0 精确恢复、动态节点、theme_changed、联机哈希不含、菜单打开/关闭/恢复）。
 
 v2.10.0 逐车细化载具组件盒（只改布局数据/测试/文档；不改碰撞/穿深/伤害/HP/乘员/装甲/联机协议字段；联机协议仍为 4）：
 - 28 辆地面车全部由通用模板改为逐车 AABB 布局（`crew/data/component_table.json`，version 1.1.0）：每车新增 `layout{type,powertrain,source[],confidence,pending_verify,note}`，逐车依据与置信度见模组内 `NOTES-v2.10.0-组件盒布局.md`。
@@ -59,7 +132,7 @@ v2.9.0 载具分弹种与断肢 UI（联机协议 3→4，不兼容 v2.8.0 及�
 - 未实机项：真实双实例联机、图形界面目视左下弹药条与步兵面板换行/避让（以无头单测与数据/节点级测试为准）。
 
 联机使用须知（v2.5.0 起）：
-- 仅限同版本、同协议、同设置的好友/私服联机（PvE/PvP）：房主权威，客户端只显示房主结果；所有玩家必须安装相同版本 Realism+（当前 v2.10.0 / 协议 4；不兼容 v2.8.0 及更早客户端）与相同版本的断肢模组（koh1，若启用；已核对 v5.2.3 与 v5.3.4）。
+- 仅限同版本、同协议、同设置的好友/私服联机（PvE/PvP）：房主权威，客户端只显示房主结果；所有玩家必须安装相同版本 Realism+（当前 v2.10.2 / 协议 4；不兼容 v2.8.0 及更早客户端；`net/` 握手版本字段保持 2.10.0 未改）与相同版本的断肢模组（koh1，若启用；已核对 v5.2.3 与 v5.3.4）。
 - 不同版本、未安装 Realism+、或设置不同：按 Realism+ 握手拒绝或回退关闭（设置不同时以房主设置为准，客户端只读），绝不带着不一致的规则继续。koh1 启用状态/版本/API 不一致同样拒绝或回退关闭。
 - 不做公开服务器反作弊、主机迁移或新联机架构；联机版仍属实验性，需真实双机复测。
 

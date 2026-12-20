@@ -1,6 +1,9 @@
 extends Node
 ## Realism+ v2.4.3：选中单个步兵时显示压力 / 老兵 / 伤势状态。
 ## 只读 main.gd 的 _rp、_sol_p 和原版 Soldier 字段；不接管鼠标、不改变玩法。
+## v2.10.1：koh1 接管物理层（koh_ov）时不再追加“伤势：由断肢接管”“状态：由断肢接管（倒地/治疗中）”固定行，
+## 只保留 KOH1 动态行（断肢伤势/行动/后送/分诊）与压力/老兵/士气；KOH1 行为空时显示“KOH1：无伤情记录”；
+## ABSENT 时保持原 v2.10.0 的伤势/状态行；UNSUPPORTED/客户端未同步的 KOH1 提示行不变。
 
 var host = null
 var api = null
@@ -400,20 +403,24 @@ func status_lines(body) -> Dictionary:
 		state_word = "倒地已自稳"
 	var rows: Array = []
 	if koh_ov:
-		# 保留“伤势：由断肢接管”含义；具体伤势由下方 koh1 多行块给出，不再显示 Realism+ 自己的流血/腿伤明细
-		rows.append({"text": "伤势：由断肢接管", "color": Color(0.78, 0.9, 1.0)})
+		# v2.10.1：koh1 接管物理层时不再追加“伤势：由断肢接管”固定行（具体伤情由下方 koh1 动态行给出）；
+		# 保留 KOH1 动态行（断肢伤势/行动/后送/分诊）与兼容提示；koh_rows 为空时兜底“KOH1：无伤情记录”，不让面板空白。
 		for kr in koh_rows:
 			if kr is Dictionary:
 				var kt := str((kr as Dictionary).get("text", ""))
 				if kt != "":
 					rows.append({"text": kt, "color": _koh_row_color(kt)})
+		if rows.is_empty():
+			rows.append({"text": "KOH1：无伤情记录", "color": Color(0.9, 0.78, 0.72)})
 	else:
 		rows.append({"text": "伤势：" + wound_txt, "color": Color(1.0, 0.62, 0.28) if not wound_bits.is_empty() else NORMAL})
 		if trauma_row != "":
 			rows.append({"text": trauma_row, "color": Color(1.0, 0.72, 0.42)})
 	rows.append({"text": "压力：" + stress_txt, "color": stress_col})
 	rows.append({"text": "老兵：" + vet_txt, "color": vet_col})
-	rows.append({"text": "状态：" + state_txt, "color": state_col})
+	if not koh_ov:
+		# v2.10.1：koh1 接管时不再追加“状态：由断肢接管（倒地/治疗中）”固定行；ABSENT 时保持原 v2.10.0 状态行
+		rows.append({"text": "状态：" + state_txt, "color": state_col})
 	if show_morale:
 		var sq_broken := bool(ms.get("squad_broken", false))
 		var tm_broken := bool(ms.get("team_broken", false))

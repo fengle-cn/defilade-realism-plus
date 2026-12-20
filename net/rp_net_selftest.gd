@@ -1457,7 +1457,7 @@ func _test_koh1() -> void:
 		_check("KOH1.client_no_local_injury_stress", _near(cr, 0.0, 0.0001))
 		_check("KOH1.ui_client_unsynced", unsync == "KOH1：未同步（以房主为准）", unsync)
 
-	# --- 12) 面板：koh1 激活 → 伤势由断肢接管 + koh1 多行块（v2.9.0）；无 koh1 → 无 KOH1 行 ---
+	# --- 12) 面板：koh1 激活 → koh1 多行块（v2.10.1：不再追加“伤势/状态：由断肢接管”固定行）；无 koh1 → 无 KOH1 行 ---
 	fk.incap = {id2: {"evac_tier": 3, "arms_lost": 0, "legs_lost": 1, "downed": false, "incapacitated": false,
 		"evac_state": "evac", "requires_stretcher": true}}
 	fk.triage = {id2: {"need": "surgery", "tier": 3, "evac_state": "evac"}}
@@ -1470,11 +1470,14 @@ func _test_koh1() -> void:
 	var j3 := ""
 	for ln in lines3:
 		j3 += str(ln.get("text", "")) + "|"
-	_check("KOH1.ui_rows", lines3.size() == 9 and lines3.size() <= 16 and j3.contains("伤势：由断肢接管")
-		and j3.contains("状态：由断肢接管") and j3.contains("断肢：左腿已断 · 出血0.7")
+	# v2.10.1：koh1 接管时隐藏多余固定行（伤势/状态：由断肢接管），保留 koh1 动态行 + 压力/老兵 → 5 koh 行 + 2 = 7
+	_check("KOH1.ui_rows", lines3.size() == 7 and lines3.size() <= 16
+		and not j3.contains("伤势：由断肢接管") and not j3.contains("状态：由断肢接管")
+		and j3.contains("断肢：左腿已断 · 出血0.7")
 		and j3.contains("前往 野战医院 35m") and j3.contains("行动：需担架 ｜ 断腿1")
 		and j3.contains("后送：危重后送") and j3.contains("evac")
-		and j3.contains("分诊：外科/医院") and j3.contains("tier=3"), j3)
+		and j3.contains("分诊：外科/医院") and j3.contains("tier=3")
+		and j3.contains("压力：") and j3.contains("老兵："), j3)
 	# v2.9.0：旧 status_line 仍兼容（房主/单行）
 	var legacy3: String = str(bridge.call("status_line", s2))
 	_check("KOH1.ui_legacy_line", legacy3.begins_with("KOH1：") and legacy3.contains("分诊:surgery")
@@ -1670,6 +1673,18 @@ func _test_inf_full() -> void:
 	_check("SETTINGS.inf_new_keys", sync_ok and sd.has("inf_trauma") and sd.has("inf_morale") and sd.has("inf_command")
 		and bool(sd.get("inf_trauma", false)) and not bool(sd.get("inf_trauma_real", true)) and bool(sd.get("inf_aidchain", false))
 		and bool(sd.get("inf_morale", false)) and bool(sd.get("inf_command", false)), "sync_keys=%d" % sync_keys.size())
+	# ---- v2.10.1：ui_font_scale 为纯客户端视觉设置——不进入 MP_SYNC_KEYS / 房主设置快照 / 握手哈希 ----
+	var saved_fs = api.get_setting("ui_font_scale", 1.0)
+	var sd_fs: Dictionary = host.call("realism_mp_settings_dict")
+	var h_fs0: int = int(proto.call("settings_hash", sd_fs))
+	api.set_setting("ui_font_scale", 1.25)
+	var sd_fs2: Dictionary = host.call("realism_mp_settings_dict")
+	var h_fs1: int = int(proto.call("settings_hash", sd_fs2))
+	api.set_setting("ui_font_scale", saved_fs)
+	_check("SETTINGS.ui_font_scale_client_local",
+		not sync_keys.has("ui_font_scale") and not sd_fs.has("ui_font_scale") and not sd_fs2.has("ui_font_scale")
+		and not (proto.get("SYNC_KEYS") as Array).has("ui_font_scale") and h_fs0 == h_fs1,
+		"hash=%s/%s sync_keys=%d" % [str(h_fs0), str(h_fs1), sync_keys.size()])
 
 	# ---- 独立物理伤情：疼痛/休克/瞄准/自救时间 ----
 	var s1 = FakeSoldier.new()

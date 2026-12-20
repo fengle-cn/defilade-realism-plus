@@ -1,5 +1,7 @@
 extends Node
-## 拟真强化 · Realism+  v2.10.0
+## 拟真强化 · Realism+  v2.10.2
+## v2.10.2：面板滚动 + 界面字体粗细 + “其它设置”去重 + 弹种开关（协议保持 4，不改 net/ 与握手字段/哈希；保留 v2.10.1 全部功能与自测）——① “其它设置”子页去掉重复的顶部提示 Label：字号/粗细设置行各只显示一次标题，说明只放 tooltip 与底部说明。② 新增设置 ui_font_weight（float，默认 0.75，范围 -0.25–1.5，步长 0.05，标签“界面字体粗细（额外字重，0=原字重）”）与新增 ui/font_weight.gd 运行时控制器：扫描 Control/Label3D 字体资源（font/normal_font/bold_font/italics_font/bold_italics_font/mono_font、Label.label_settings.font、Label3D.font），记录原 fallbacks 与含中文 RID 的 embolden/MSDF，按 `原 embolden + ui_font_weight` 应用并给缺中文的拉丁字体补系统 CJK fallback（FontVariation.variation_embolden）；0 时完整恢复；弱引用队列 + node_added + theme_changed + 2 秒心跳；与 ui/font_size.gd 独立共存；“其它设置”子页加粗细行（-/数值 %.2f/+/恢复默认 0.75）；纯客户端视觉设置，不进 MP_SYNC_KEYS/MP_DEFAULTS/握手哈希，联机客户端可本地修改。③ Alt+F8 面板改为 frame 内唯一外层 ScrollContainer（RealismPanelScroll，横向 DISABLED/纵向 AUTO，frame 顶部 100、底部留 24、竖向锚到底并 clip_contents），去掉子页内层 ScrollContainer/固定 620 高度，主面板与全部子页统一外层滚动；面板打开时在面板矩形内处理鼠标滚轮（±48px，不抢游戏滚轮/缩放）；刷新重建尽量保留 scroll_vertical；窗口缩放由锚点自动适配。④ 主面板在“乘员细化/步兵补位”之后新增“载具分弹种（待平衡）”复选框（ammo_system），注册标签同步为“载具分弹种（待平衡）”，描述注明弹种/穿深换算/AI 选弹/装填时间仍属初步平衡、待后续实测调整，关闭回到 v2.8.0 原版整弹池/原版装填。
+## v2.10.1：弹种平衡 + KOH1 双开隐藏多余行 + “其它设置”界面字体大小（协议保持 4，不改 net/ 协议与握手字段/哈希）——① 弹种穿深统一换算：ammo_table.json consts 新增唯一常量 pen_scale=0.315，保留 WT 原始 pen_mm/through，运行时 game_pen = through×pen_scale，壳弹 shell_armour_k = game_pen/150、火箭/ATGM rocket_armour = game_pen（HE/HEI/Canister 同路径，HE 爆炸仍靠 blast_k）；WT 10m 数据修正（3BM22 425 / 3BM42 457 / 3BM46 532 / 3OF26 42 / DM53A1=DM63A1 653 / DM11 37 / M829A3 633 / M830A1 350 / M1028 30 blast_k 1.60 / 3UOF19→3OF70 36 / TOW2A 800 新增 / TOW2B 100 顶攻未建模不进池 / 3BM42-2 544 新增）；池：TANK/T-90A 3BM46×4→3BM60×4、T-90M 3BM42×4→3BM42-2×4、BMP-3 默认 3OF70×12、M2A3 默认/池 TOW2A×4；AI 选弹：MBT/重甲→最高穿深 AP，轻甲/软皮→默认 AP 优先（用尽或无法有效击穿再回退高档），步兵→HE/HEI→HEAT→AP（不强迫 M1028），空中→仅实际目标为空中单位时套用（不再看 _mg_air），无匹配/无目标显式保持当前可用弹种；ammo_auto_player=true 时玩家手动选弹下一发优先（一发后清除覆盖）。② infantry_ui.gd：koh1 接管时不再追加“伤势/状态：由断肢接管”固定行，保留 KOH1 动态行与压力/老兵/士气，空则显示 KOH1：无伤情记录；ABSENT 保持原行。③ 新增设置 ui_font_scale（0.8–1.5，默认 1.0，纯客户端视觉、不进联机同步/哈希）与 Alt+F8 主面板“其它设置…”子页（显示当前值/±/恢复默认 1.0）；新增 ui/font_size.gd 运行时控制器（Control 字体大小主题项 + LabelSettings.font_size + RichTextLabel 五类字号，弱引用队列 + theme_changed，1.0 完全恢复原值，不动字重/Label3D/兵牌）。保留 v2.10.0 全部功能与自测。
 ## v2.10.0：逐车细化载具组件盒（只改组件布局数据与测试/文档，不改碰撞/穿深/伤害/HP/乘员/装甲/联机协议）——28 辆地面车全部由通用模板改为逐车 AABB 布局：按实车（或按类推断）区分动力前置/后置/中置（6 辆 MBT 与 BMP-3/BTR-80/TOS-1A/架桥/工程车/UGV 后置；M2A3/M1130/Scud/APC/卡车/皮卡/MRAP/4x4/SPG/SPAA 前置；MT-LB 中左）；炮塔旋转机构居中上半部（|x|≤0.25W、|z|≤0.25L）；炮管自炮塔前伸、炮闩在其后；弹药架区分 T 系列炮塔下轮盘低位 / Leopard 2A7V 前左 / M1A2 炮塔尾舱高位 / 卡车后部；油罐侧舱；履带与轮式行走机构左右对称分侧；关键组件重叠目标 ≤10%（实测最大 4.3%）。`component_table.json` 每车新增 `layout{type,powertrain,source,confidence,pending_verify,note}`，版本 1.1.0；新增 `NOTES-v2.10.0-组件盒布局.md` 逐车列出布局/每盒 c/s/依据/置信度/未验证项；ERA 保持无盒、直升机保持 zone map；联机协议仍为 4（仅版本号同步 2.10.0）。v2.9.0 全部功能保留。
 ## v2.9.0：载具分弹种 + 断肢 UI——将弹药模块并入模组（ammo/ammo_table.json、ammo_subsystem.gd、ammo_ui.gd）：8 辆车 9 个受支持槽位（TANK 0、LEOPARD 2A7V 7、BMP-3 8 主炮+导弹、M2A3 9 导弹、T-90/T-90A 12、T-72 27、T-90M 29、M1A2 30）按弹种分配弹药池（最大余数法，池和始终等于 hull_ammo）；AI 按目标类别自动选弹（装甲→最高穿深 APFSDS/AP、轻/软→HEAT 否则 HE、步兵→HE 否则 HEAT/AP、空中→专用/高爆，无目标保持）；玩家载具默认手动（Alt+V 循环 / 左下弹药条点击切换，跳过余量 0）；装填时间按 War Thunder Wiki 基础值（白板/未加乘员等级）写入每个槽位 reload_s，人工装填再乘原版 Veteran 倍率与 Realism+ 乘员倍率（自动装填只取 reload_s），倍率只乘一次、不二次乘旧 RELOAD；联机协议 3→4：新增 KIND_AMMO(255)/SUB_AMMO_FULL(7) 房主权威弹药快照（1Hz 心跳+变化即发）与 MSG_RP t=3 客户端切弹请求（房主校验队伍归属后 host_select），客户端只读快照；新增设置 ammo_system（默认开）/ammo_auto_ai（默认开）/ammo_auto_player（默认关），关闭 ammo_system 完全等价 v2.8.0；koh1 双开时步兵面板改为多行只读状态（断肢伤势全部行/行动失能/后送/分诊中文映射，ABSENT 不显示、UNSUPPORTED/未同步给出提示），保留 status_line 兼容。不新增破片系统，不改 koh1。保留 v2.8.0 全部功能与自测。
 ## v2.8.0：性能优化（不改玩法数值/规则/协议/同步字段）——步兵空间查询由 O(N²) 改为均匀网格（cell 8m，按队分桶，圆形桶裁剪，30m 一次查询累计 8/10/12/15/30 各档与班长 8/10；处决/搜刮/战友协助同一轮网格内完成；`_rp_buddy_near` 不再在 20Hz 热路径全量扫描）；保留 `_rp_spatial_reference` 暴力参考实现用于等价测试；新增轻量计数器（`_pf_*`，默认静默）与 `--rp-perftest` 无头性能入口；载具卡 vm 补丁按签名缓存（dossier 每帧重建 vm 时仅复用缓存结果，不重建 crew/plan/harm）；`_patch_marks` 在 `_process` 中降频到 10Hz（测试直接调用不受影响）；士气更新减少临时容器分配；疼痛/休克等计时器保持 20Hz。原版左下角载具卡新增绘制层 `ui/hull_seat_overlay.gd`（作为 HullCard 子节点只画第 3/4 席及以后的乘员点，不改游戏脚本/pck，随卡片动画/几何/状态刷新，颜色样式与原版 `_seat` 一致）。保留 v2.7.0 全部功能与自测。
@@ -83,9 +85,11 @@ const DESCS := {
 	"crash_fix": "坠机落地 2 秒仍未判死时强制判残骸，避免卡在“正在坠落”。",
 	"crew_refinement": "内置乘员细化 + 组件独立血量：32 车 1-4 人四岗位、昏迷/受伤/死亡/换岗、入射角+分区装甲跳弹（统一单次判定）、发动机/传动/炮塔旋转/炮管/炮闩/双履带/观瞄/弹药架/油罐/ERA 独立 HP 与位置盒、殉爆延迟、底部合并面板。关闭后完全等同 v2.1.5；原版难度/联机/PvE 始终不启用。",
 	"infantry_refill": "乘员细化开启时：是否允许附近步兵自动上车补位（原版行为）。默认关闭，只允许车内乘员互相换岗。",
-	"ammo_system": "载具分弹种（v2.9.0）：8 辆车 9 个槽位按弹种分配弹药池、AI 按目标选弹、Alt+V / 左下弹药条切换；装填按 WT 基础值区分自动/人工装填。关闭后完全等同 v2.8.0（原版整弹池/常量装填）。原版难度不启用。",
+	"ammo_system": "载具分弹种（待平衡）：8 辆车 9 个槽位按弹种分配弹药池、AI 按目标选弹、Alt+V / 左下弹药条切换；装填按 WT 基础值区分自动/人工装填。弹种、穿深换算（pen_scale）、AI 选弹与装填时间仍属初步平衡，待后续实测调整。关闭后回到 v2.8.0 的原版整弹池/原版装填行为；原版难度不启用，联机客户端只读/客机回退行为保持原样。",
 	"ammo_auto_ai": "AI 载具自动选弹（默认开）：装甲目标用最高穿深 APFSDS/AP，轻/软目标用 HEAT（无则 HE），步兵用 HE（无则 HEAT/AP），空中目标用专用/高爆；无目标保持当前弹种。关闭后 AI 按当前所选弹种开火。",
 	"ammo_auto_player": "玩家载具自动选弹（默认关）：默认由玩家用 Alt+V 或左下弹药条手动切换；开启后玩家载具也按目标自动选弹（仍可在开火前手动改选，下一发生效）。",
+	"ui_font_scale": "界面字体大小倍率（0.8–1.5×）：默认 1.0（原版大小）；即时生效；仅影响界面文字大小（不改变字体粗细，粗细由“界面字体粗细”单独控制；不改 3D 标记与单位兵牌）；纯客户端视觉设置，不参与联机同步。恢复默认=1.0。",
+	"ui_font_weight": "界面字体粗细（额外字重，0=原字重）：默认 0.75，推荐 0.5–1.0，0=原字重，负数变细，范围 -0.25–1.5；即时生效；纯客户端视觉设置，不参与联机同步；恢复默认 0.75。与独立“中文字体粗细”模组二选一，或把本模组粗细设为 0。",
 }
 
 
@@ -422,6 +426,9 @@ var _label: Label = null
 var _label_t := 0.0
 var _menu: CanvasLayer = null
 var _menu_box: VBoxContainer = null
+var _menu_sc: ScrollContainer = null       # v2.10.2：Alt+F8 面板唯一外层滚动容器（RealismPanelScroll）
+var _menu_frame: PanelContainer = null     # v2.10.2：面板外框（滚轮命中区/高度限制）
+var _scroll_restore_v := -1                # v2.10.2：刷新重建后下一帧恢复的滚动位置
 var _conflict: Control = null
 var _hk_checked := false
 var _solo_hp_part = null
@@ -500,6 +507,8 @@ var _inf_ui = null                    # infantry_ui.gd 实例（选中单个步�
 # v2.9.0 载具分弹种弹药模块
 var _ammo = null                      # ammo/ammo_subsystem.gd 实例（Node，in group rp_ammo_subsystem）
 var _ammo_ui = null                   # ammo/ammo_ui.gd 实例（左下弹药条面板）
+var _font_size = null                 # ui/font_size.gd 实例（v2.10.1 界面字体大小倍率控制器，纯客户端）
+var _font_weight = null               # ui/font_weight.gd 实例（v2.10.2 界面字体粗细控制器，纯客户端）
 var _crew_pending: Array = []         # 待处理的真实命中事件队列（_hit_at / take_blast → _on_crew_hit）
 var _dbg_counts := {"crew_hits": 0, "crew_pen": 0, "crew_nonpen": 0, "module_event": 0,
 	"module_fallback": 0, "dup_suppressed": 0, "heli_event": 0, "heli_fallback": 0, "glancing_suppressed": 0}
@@ -550,6 +559,8 @@ func _mod_ready(p_api) -> void:
 	_start_koh_bridge()
 	_start_inf_ui()
 	_start_ammo_ui()
+	_start_font_size()
+	_start_font_weight()
 	api.on("tick", _on_tick)
 	api.on("match_started", _on_match_started)
 	api.on("match_ended", _on_match_ended)
@@ -799,6 +810,14 @@ func _close_conflict() -> void:
 
 
 func _input(event) -> void:
+	# v2.10.2：Alt+F8 面板打开时，鼠标在面板矩形内滚轮 → 外层 ScrollContainer 滚动（不抢游戏内滚轮/缩放）
+	if _menu != null and is_instance_valid(_menu) and _menu.visible \
+	and _menu_sc != null and is_instance_valid(_menu_sc) and event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+			if _panel_wheel_step(mb.button_index, mb.position):
+				get_viewport().set_input_as_handled()
+				return
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	var kc: int = event.keycode
@@ -1016,6 +1035,18 @@ func _cb_diff(v) -> void:
 	_on_difficulty_changed(String(v))
 
 
+## v2.10.1：界面字体大小倍率变化（纯客户端视觉设置，不触发任何模拟/联机同步）
+func _cb_font_scale(v) -> void:
+	if _font_size != null and is_instance_valid(_font_size) and _font_size.has_method("set_scale"):
+		_font_size.call("set_scale", float(v))
+
+
+## v2.10.2：界面字体粗细变化（纯客户端视觉设置，不触发任何模拟/联机同步；与字号控制器互不影响）
+func _cb_font_weight(v) -> void:
+	if _font_weight != null and is_instance_valid(_font_weight) and _font_weight.has_method("set_weight"):
+		_font_weight.call("set_weight", float(v))
+
+
 func _register_settings() -> void:
 	api.register_setting("difficulty", {
 		"type": "choice", "label": "难度档位",
@@ -1228,10 +1259,10 @@ func _register_settings() -> void:
 		"description": "乘员死亡时是否允许附近步兵自动补位；默认关闭（只允许车内乘员换岗）",
 		"default": false, "callback": Callable(self, "_cb_crew"),
 	})
-	# v2.9.0：载具分弹种（弹药模块并入模组；独立于乘员细化开关）
+	# v2.9.0：载具分弹种（弹药模块并入模组；独立于乘员细化开关）；v2.10.2：主面板可见开关“待平衡”
 	api.register_setting("ammo_system", {
-		"type": "bool", "label": "载具分弹种（弹药池/选弹/装填）",
-		"description": "8 辆车 9 个槽位按弹种分配弹药池、AI 按目标自动选弹、Alt+V/左下弹药条手动切弹、按 WT 基准区分自动/人工装填。关闭后完全等同 v2.8.0。原版难度/客机只读回退。",
+		"type": "bool", "label": "载具分弹种（待平衡）",
+		"description": "载具分弹种（待平衡）：8 辆车 9 个槽位按弹种分配弹药池、AI 按目标选弹、Alt+V/左下弹药条手动切弹、按 WT 基准区分自动/人工装填。弹种、穿深换算（pen_scale）、AI 选弹与装填时间仍属初步平衡，待后续实测调整。关闭后回到 v2.8.0 的原版整弹池/原版装填行为；原版难度/联机只读/客机回退行为保持原样。",
 		"default": true, "callback": Callable(self, "_cb_ammo"),
 	})
 	api.register_setting("ammo_auto_ai", {
@@ -1243,6 +1274,20 @@ func _register_settings() -> void:
 		"type": "bool", "label": "弹药：玩家载具自动选弹（默认关）",
 		"description": "默认玩家手动切弹（Alt+V / 左下弹药条）；开启后玩家载具也按目标自动选弹，仍可开火前手动改选（下一发生效）。",
 		"default": false, "callback": Callable(self, "_cb_ammo"),
+	})
+	# v2.10.1：界面字体大小倍率（纯客户端视觉设置；不进入 MP_SYNC_KEYS/MP_DEFAULTS/握手哈希，不发给客户端）
+	api.register_setting("ui_font_scale", {
+		"type": "float", "label": "界面字体大小倍率（0.8–1.5×）",
+		"description": "默认 1.0（原版大小）；即时生效；仅影响界面文字大小（不改变字体粗细，粗细由“界面字体粗细”单独控制；不改 3D 标记与单位兵牌）；纯客户端视觉设置，不参与联机同步；恢复默认=1.0。",
+		"default": 1.0, "min": 0.8, "max": 1.5, "step": 0.05,
+		"callback": Callable(self, "_cb_font_scale"),
+	})
+	# v2.10.2：界面字体粗细（纯客户端视觉设置；不进入 MP_SYNC_KEYS/MP_DEFAULTS/握手哈希，不发给客户端）
+	api.register_setting("ui_font_weight", {
+		"type": "float", "label": "界面字体粗细（额外字重，0=原字重）",
+		"description": "界面字体粗细（额外字重，0=原字重）：默认 0.75；推荐 0.5–1.0，0=原字重，负数变细，范围 -0.25–1.5；即时生效；纯客户端视觉设置，不参与联机同步；恢复默认 0.75。与独立“中文字体粗细”模组二选一，或把本模组粗细设为 0。",
+		"default": 0.75, "min": -0.25, "max": 1.5, "step": 0.05,
+		"callback": Callable(self, "_cb_font_weight"),
 	})
 
 
@@ -1788,6 +1833,12 @@ func _on_tick(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	# v2.10.2：面板刷新重建后下一帧（布局稳定后）夹紧并恢复滚动位置
+	if _scroll_restore_v >= 0:
+		var sv: int = _scroll_restore_v
+		_scroll_restore_v = -1
+		if _menu_sc != null and is_instance_valid(_menu_sc):
+			_menu_sc.scroll_vertical = clampi(sv, 0, _menu_scroll_max())
 	# 回退模式（非 SE 加载器）自己驱动 tick / match 事件
 	if api is Host:
 		api.fallback_tick(delta)
@@ -2023,6 +2074,12 @@ func _on_setting_changed(arg) -> void:
 		_set_cache[k] = d.get("value")
 	else:
 		_set_cache.erase(k)
+	if k == "ui_font_scale":
+		# v2.10.1：字体大小纯客户端视觉设置；SE 回调未触发时由 setting_changed 兜底同步
+		_cb_font_scale(_cfg("ui_font_scale", 1.0))
+	elif k == "ui_font_weight":
+		# v2.10.2：字体粗细纯客户端视觉设置；SE 回调未触发时由 setting_changed 兜底同步
+		_cb_font_weight(_cfg("ui_font_weight", 0.75))
 
 
 func _on_vehicle_spawned(_v) -> void:
@@ -6007,40 +6064,100 @@ func _build_menu() -> void:
 	_menu.layer = 120
 	add_child(_menu)
 	var root := Control.new()
+	root.name = "RealismPanelRoot"
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_menu.add_child(root)
+	# v2.10.2：外框顶部 100、底部留 24、竖向锚到底（限制最大高度，字体放大后不超出屏幕）
 	var frame := PanelContainer.new()
+	frame.name = "RealismPanelFrame"
 	frame.anchor_left = 1.0
 	frame.anchor_right = 1.0
+	frame.anchor_top = 0.0
+	frame.anchor_bottom = 1.0
 	frame.offset_left = -560.0
 	frame.offset_right = -24.0
 	frame.offset_top = 100.0
-	frame.offset_bottom = 100.0
-	frame.grow_vertical = Control.GROW_DIRECTION_END
+	frame.offset_bottom = -24.0
+	frame.clip_contents = true
+	frame.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(frame)
+	_menu_frame = frame
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 14)
 	margin.add_theme_constant_override("margin_right", 14)
 	margin.add_theme_constant_override("margin_top", 12)
 	margin.add_theme_constant_override("margin_bottom", 12)
 	frame.add_child(margin)
+	# v2.10.2：唯一外层 ScrollContainer（主面板 + 全部子页共用；横向禁用、纵向自动；不再有内层滚动套滚动）
+	var sc := ScrollContainer.new()
+	sc.name = "RealismPanelScroll"
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.follow_focus = true
+	margin.add_child(sc)
+	_menu_sc = sc
 	_menu_box = VBoxContainer.new()
+	_menu_box.name = "RealismPanelBox"
+	_menu_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_menu_box.add_theme_constant_override("separation", 6)
-	margin.add_child(_menu_box)
+	sc.add_child(_menu_box)
 	_menu.visible = false
+
+
+func _menu_scroll_max() -> int:
+	if _menu_sc == null or not is_instance_valid(_menu_sc):
+		return 0
+	var vs: VScrollBar = _menu_sc.get_v_scroll_bar()
+	if vs == null:
+		return 0
+	return maxi(0, int(ceil(vs.max_value - vs.page)))
+
+
+## v2.10.2：面板滚轮步进（面板可见且鼠标在面板矩形内才处理；返回是否已处理）
+func _panel_wheel_step(button_index: int, pos: Vector2) -> bool:
+	if _menu == null or not is_instance_valid(_menu) or not _menu.visible:
+		return false
+	if _menu_sc == null or not is_instance_valid(_menu_sc):
+		return false
+	if button_index != MOUSE_BUTTON_WHEEL_UP and button_index != MOUSE_BUTTON_WHEEL_DOWN:
+		return false
+	var rect := Rect2()
+	if _menu_frame != null and is_instance_valid(_menu_frame):
+		rect = _menu_frame.get_global_rect()
+	if not rect.has_point(pos):
+		return false
+	var max_s: int = _menu_scroll_max()
+	if max_s > 0:
+		var d: int = -1 if button_index == MOUSE_BUTTON_WHEEL_UP else 1
+		_menu_sc.scroll_vertical = clampi(_menu_sc.scroll_vertical + d * 48, 0, max_s)
+	return true
 
 
 func _refresh_menu() -> void:
 	if _menu_box == null:
 		return
+	var keep_scroll: int = 0
+	if _menu_sc != null and is_instance_valid(_menu_sc):
+		keep_scroll = _menu_sc.scroll_vertical
 	for c in _menu_box.get_children():
 		_menu_box.remove_child(c)
 		c.queue_free()
 	if _sub_kind != "":
 		_build_sub_view()
-		return
-	_build_main_view()
+	else:
+		_build_main_view()
+	# v2.10.2：面板重建出的新控件立即套用当前字号/粗细（避免 1.5× 下逐帧放大造成高度跳动）
+	if _font_size != null and is_instance_valid(_font_size) and _font_size.has_method("flush_pending"):
+		_font_size.call("flush_pending")
+	if _font_weight != null and is_instance_valid(_font_weight) and _font_weight.has_method("flush_pending"):
+		_font_weight.call("flush_pending")
+	if _menu_sc != null and is_instance_valid(_menu_sc):
+		# v2.10.2：重建后尽量保留当前滚动位置；布局下一帧稳定后由 _process 再夹紧恢复一次
+		_scroll_restore_v = keep_scroll
+		_menu_sc.scroll_vertical = keep_scroll
 
 
 func _build_sub_view() -> void:
@@ -6059,15 +6176,13 @@ func _build_sub_view() -> void:
 	tl.text = "自定义数值"
 	tl.add_theme_font_size_override("font_size", 18)
 	head.add_child(tl)
-	var sc := ScrollContainer.new()
-	var vh: float = float(api.get_tree().root.size.y)
-	sc.custom_minimum_size = Vector2(0, clampf(vh * 0.62, 320.0, 620.0))
-	_menu_box.add_child(sc)
+	# v2.10.2：不再创建内层 ScrollContainer / 固定高度；子页内容直接放进外层滚动容器的 _menu_box（保留 VBox 作为 _sub_box 兼容现有 _build_*）
 	var col := VBoxContainer.new()
+	col.name = "SubBox"
 	col.custom_minimum_size = Vector2(0, 0)
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation", 4)
-	sc.add_child(col)
+	_menu_box.add_child(col)
 	_sub_box = col
 	if _sub_kind.begins_with("fac:"):
 		_edit_fac = _sub_kind.substr(4)
@@ -6100,17 +6215,24 @@ func _build_sub_view() -> void:
 		"inf_parts":
 			tl.text = "步兵设置"
 			_build_parts_inf()
+		"other":
+			tl.text = "其它设置"
+			_build_other_settings()
 
 
 func _back_to_main() -> void:
 	_sub_kind = ""
 	_edit_fac = ""
+	# v2.10.2：主/子页切换回到顶部（同一页面内刷新仍由 _refresh_menu 保留滚动）
+	if _menu_sc != null and is_instance_valid(_menu_sc):
+		_menu_sc.scroll_vertical = 0
+	_scroll_restore_v = 0
 	_refresh_menu()
 
 
 func _build_main_view() -> void:
 	var title := Label.new()
-	title.text = "拟真强化 · Realism+ v2.10.0"
+	title.text = "拟真强化 · Realism+ v2.10.2"
 	title.add_theme_font_size_override("font_size", 20)
 	_menu_box.add_child(title)
 	var sub := Label.new()
@@ -6127,6 +6249,8 @@ func _build_main_view() -> void:
 	_add_bool_row("按单位修正耐久（载具+兵种）", "kind_balance")
 	_add_bool_row("乘员细化（内置 Crew）", "crew_refinement")
 	_add_bool_row("乘员：允许原版步兵补位", "infantry_refill")
+	# v2.10.2：弹种单独开关（备注待平衡）；不改 ammo_auto_ai/ammo_auto_player 行与选弹数据
+	_add_bool_row("载具分弹种（待平衡）", "ammo_system")
 	_menu_box.add_child(HSeparator.new())
 	var b_parts := Button.new()
 	b_parts.text = "载具部位损伤…"
@@ -6140,6 +6264,10 @@ func _build_main_view() -> void:
 	b_infp.text = "步兵设置…"
 	b_infp.pressed.connect(func(): _open_sub("inf_parts"))
 	_menu_box.add_child(b_infp)
+	var b_other := Button.new()
+	b_other.text = "其它设置…"
+	b_other.pressed.connect(func(): _open_sub("other"))
+	_menu_box.add_child(b_other)
 	_add_bool_row("反坦克补偿", "at_boost")
 	_add_bool_row("AI 载具脱困倒车", "unstick")
 	_menu_box.add_child(HSeparator.new())
@@ -6249,6 +6377,10 @@ func _nudge_float(key: String, d: float, lo: float, hi: float) -> void:
 
 func _open_sub(kind: String) -> void:
 	_sub_kind = kind
+	# v2.10.2：进入子页回到顶部（同一页面内刷新仍由 _refresh_menu 保留滚动）
+	if _menu_sc != null and is_instance_valid(_menu_sc):
+		_menu_sc.scroll_vertical = 0
+	_scroll_restore_v = 0
 	_refresh_menu()
 
 
@@ -6297,6 +6429,107 @@ func _build_parts_inf() -> void:
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_sub_box.add_child(tip)
 
+
+## v2.10.1：“其它设置”子页——界面字体大小倍率（0.8–1.5×，默认 1.0，纯客户端视觉设置）
+func _build_other_settings() -> void:
+	# v2.10.2：每个设置行只显示一次标题（去掉 v2.10.1 顶部重复的同名提示 Label）；说明只放 tooltip 与底部说明
+	var row := HBoxContainer.new()
+	row.tooltip_text = _desc("ui_font_scale")
+	var lb := Label.new()
+	lb.text = "界面字体大小倍率（0.8–1.5×）"
+	lb.custom_minimum_size = Vector2(260, 0)
+	lb.tooltip_text = _desc("ui_font_scale")
+	row.add_child(lb)
+	var minus := Button.new()
+	minus.text = "-"
+	minus.tooltip_text = "减小 0.05×（最小 0.8×）"
+	minus.pressed.connect(func(): _nudge_font_scale(-0.05))
+	row.add_child(minus)
+	var val := Label.new()
+	val.name = "FontScaleValue"
+	val.text = "%.2f×" % float(_cfg("ui_font_scale", 1.0))
+	val.custom_minimum_size = Vector2(72, 0)
+	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	row.add_child(val)
+	var plus := Button.new()
+	plus.text = "+"
+	plus.tooltip_text = "增大 0.05×（最大 1.5×）"
+	plus.pressed.connect(func(): _nudge_font_scale(0.05))
+	row.add_child(plus)
+	_sub_box.add_child(row)
+	var reset := Button.new()
+	reset.name = "FontScaleReset"
+	reset.text = "恢复默认（1.0）"
+	reset.tooltip_text = _desc("ui_font_scale")
+	reset.pressed.connect(func(): _set_font_scale_value(1.0))
+	_sub_box.add_child(reset)
+	# v2.10.2：界面字体粗细行（标题只显示一次；说明放 tooltip/底部说明）
+	var row2 := HBoxContainer.new()
+	row2.tooltip_text = _desc("ui_font_weight")
+	var lb2 := Label.new()
+	lb2.text = "界面字体粗细（额外字重，0=原字重）"
+	lb2.custom_minimum_size = Vector2(260, 0)
+	lb2.tooltip_text = _desc("ui_font_weight")
+	row2.add_child(lb2)
+	var minus2 := Button.new()
+	minus2.text = "-"
+	minus2.tooltip_text = "减小 0.05（最小 -0.25）"
+	minus2.pressed.connect(func(): _nudge_font_weight(-0.05))
+	row2.add_child(minus2)
+	var val2 := Label.new()
+	val2.name = "FontWeightValue"
+	val2.text = "%.2f" % float(_cfg("ui_font_weight", 0.75))
+	val2.custom_minimum_size = Vector2(72, 0)
+	val2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	row2.add_child(val2)
+	var plus2 := Button.new()
+	plus2.text = "+"
+	plus2.tooltip_text = "增大 0.05（最大 1.5）"
+	plus2.pressed.connect(func(): _nudge_font_weight(0.05))
+	row2.add_child(plus2)
+	_sub_box.add_child(row2)
+	var reset2 := Button.new()
+	reset2.name = "FontWeightReset"
+	reset2.text = "恢复默认（0.75）"
+	reset2.tooltip_text = _desc("ui_font_weight")
+	reset2.pressed.connect(func(): _set_font_weight_value(0.75))
+	_sub_box.add_child(reset2)
+	var note := Label.new()
+	note.text = "默认：字号 1.0、粗细 0.75；调整后立即生效；仅影响界面文字（不改 3D 标记与单位兵牌）；纯客户端视觉设置，不参与联机同步（各客户端可不同）。粗细 0=原字重、负数变细；与独立“中文字体粗细”模组二选一，或把本模组粗细设为 0。"
+	note.modulate = Color(1, 1, 1, 0.55)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(380, 0)
+	_sub_box.add_child(note)
+
+
+func _font_scale_clamped(v: float) -> float:
+	return snappedf(clampf(v, 0.8, 1.5), 0.05)
+
+
+func _nudge_font_scale(d: float) -> void:
+	_set_font_scale_value(float(_cfg("ui_font_scale", 1.0)) + d)
+
+
+func _set_font_scale_value(v: float) -> void:
+	var nv: float = _font_scale_clamped(v)
+	_set_cfg("ui_font_scale", nv)
+	_cb_font_scale(nv)
+	_refresh_sub()
+
+
+func _font_weight_clamped(v: float) -> float:
+	return snappedf(clampf(v, -0.25, 1.5), 0.05)
+
+
+func _nudge_font_weight(d: float) -> void:
+	_set_font_weight_value(float(_cfg("ui_font_weight", 0.75)) + d)
+
+
+func _set_font_weight_value(v: float) -> void:
+	var nv: float = _font_weight_clamped(v)
+	_set_cfg("ui_font_weight", nv)
+	_cb_font_weight(nv)
+	_refresh_sub()
 
 
 func _fac_selector(table: String) -> Control:
@@ -6654,6 +6887,60 @@ func _start_ammo_ui() -> void:
 		_ammo_ui.call("setup", self, api, _ammo)
 
 
+# ---------------- v2.10.1 界面字体大小（纯客户端视觉设置，不参与联机同步） ----------------
+
+func _start_font_size() -> void:
+	if _font_size != null and is_instance_valid(_font_size):
+		return
+	if api == null or not api.has_method("load_script"):
+		return
+	var scr = api.load_script("ui/font_size.gd")
+	if scr == null:
+		api.log_warn("[realism] 无法编译 ui/font_size.gd，界面字体大小倍率不可用（其余功能不受影响）")
+		return
+	_font_size = scr.new()
+	if _font_size == null:
+		return
+	_font_size.name = "FontSizeController"
+	add_child(_font_size)
+	if _font_size.has_method("setup"):
+		_font_size.call("setup", self, api)
+	# 启动时按当前设置应用（默认 1.0 → 不写任何覆盖）
+	if _font_size.has_method("set_scale"):
+		_font_size.call("set_scale", float(_cfg("ui_font_scale", 1.0)))
+
+
+func realism_font_size_controller():
+	return _font_size
+
+
+# ---------------- v2.10.2 界面字体粗细（纯客户端视觉设置，不参与联机同步） ----------------
+
+func _start_font_weight() -> void:
+	if _font_weight != null and is_instance_valid(_font_weight):
+		return
+	if api == null or not api.has_method("load_script"):
+		return
+	var scr = api.load_script("ui/font_weight.gd")
+	if scr == null:
+		api.log_warn("[realism] 无法编译 ui/font_weight.gd，界面字体粗细不可用（其余功能不受影响）")
+		return
+	_font_weight = scr.new()
+	if _font_weight == null:
+		return
+	_font_weight.name = "FontWeightController"
+	add_child(_font_weight)
+	if _font_weight.has_method("setup"):
+		_font_weight.call("setup", self, api)
+	# 启动时按当前设置应用（默认 0.75；设为 0 时不写任何字重/fallback）
+	if _font_weight.has_method("set_weight"):
+		_font_weight.call("set_weight", float(_cfg("ui_font_weight", 0.75)))
+
+
+func realism_font_weight_controller():
+	return _font_weight
+
+
 func realism_ammo_subsystem():
 	return _ammo
 
@@ -6901,8 +7188,9 @@ func _cfg(key: String, def_value):
 
 
 ## 设置写入：联机客户端只读（F8 面板显示房主值，改动被忽略并提示）
+## v2.10.1/2.10.2：ui_font_scale / ui_font_weight 是纯客户端视觉设置（不参与同步/哈希），联机客户端也可本地修改。
 func _set_cfg(key: String, value) -> void:
-	if _mp_is_client():
+	if _mp_is_client() and not (key in ["ui_font_scale", "ui_font_weight"]):
 		_toast("联机中 Realism+ 设置由房主决定（客户端只读）")
 		return
 	api.set_setting(key, value)
